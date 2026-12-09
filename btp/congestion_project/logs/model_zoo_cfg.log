@@ -1,0 +1,45 @@
+  logistic_regression: trained in 2s, val AP 0.950
+  random_forest: trained in 44s, val AP 0.966
+  xgboost: trained in 7s, val AP 0.966
+  mlp: trained in 243s, val AP 0.964
+  training lstm ...
+      epoch 1: val AP 0.949
+      epoch 2: val AP 0.955
+      epoch 3: val AP 0.958
+      epoch 4: val AP 0.959
+      epoch 5: val AP 0.959
+      epoch 6: val AP 0.960
+      epoch 7: val AP 0.961
+      epoch 8: val AP 0.961
+      epoch 9: val AP 0.960
+      epoch 10: val AP 0.961
+      epoch 11: val AP 0.961
+  lstm: trained in 171s, val AP 0.961
+  training tcn ...
+      epoch 1: val AP 0.951
+      epoch 2: val AP 0.956
+      epoch 3: val AP 0.958
+      epoch 4: val AP 0.959
+      epoch 5: val AP 0.959
+      epoch 6: val AP 0.960
+      epoch 7: val AP 0.961
+      epoch 8: val AP 0.961
+      epoch 9: val AP 0.961
+      epoch 10: val AP 0.961
+      epoch 11: val AP 0.961
+      epoch 12: val AP 0.962
+      epoch 13: val AP 0.962
+      epoch 14: val AP 0.961
+      epoch 15: val AP 0.962
+      epoch 16: val AP 0.963
+      epoch 17: val AP 0.962
+      epoch 18: val AP 0.962
+      epoch 19: val AP 0.962
+  tcn: trained in 144s, val AP 0.963
+              model  AP_hard  AP_all  AUC_hard  onset_recall  false_alarms_per_min  train_time_s  delta     lo     hi significant  tie_with_xgboost
+            xgboost    0.751   0.950     0.889         0.927                 7.159         6.832    NaN    NaN    NaN         NaN             False
+      random_forest    0.750   0.950     0.888         0.927                 6.600        44.293 -0.001 -0.007  0.005       False              True
+                mlp    0.738   0.947     0.875         0.933                 8.277       243.163 -0.013 -0.021 -0.006        True             False
+                tcn    0.736   0.945     0.868         0.919                 3.468       144.380 -0.015 -0.024 -0.008        True             False
+               lstm    0.726   0.944     0.870         0.909                 3.020       171.428 -0.025 -0.035 -0.015        True             False
+logistic_regression    0.648   0.933     0.855         0.918                 8.166         1.924 -0.103 -0.127 -0.081        True             False

@@ -1,0 +1,15 @@
+Dataset: data/sweep_out_v2/dataset_all_runs.csv
+179400 rows x 32 columns, 120 runs, splits: {'test': 16, 'train': 89, 'val': 15}
+
+[PASS] 1. RED is really working (most drops are early drops)
+       77% of 134106 drops are RED early drops (the rest are forced or buffer-overflow drops)
+[PASS] 2. Labels are balanced in every run
+       positive rate per run: min 21%, median 32%, max 67%
+[PASS] 3. Burst estimate is unbiased when bursts are off
+       mean B_hat with no burst = 24,432 B/s (+2.0% of C); tolerance +/-10% of C
+[PASS] 4. Burst estimate tracks the true burst B(t)
+       correlation(B_hat, B_true) = 0.79 pooled; per run min 0.35, median 0.76
+[PASS] 5. All 3 TCP flows are traced in every run
+       runs with a missing flow trace after t=3.0s: none
+
+OVERALL: ALL CHECKS PASSED

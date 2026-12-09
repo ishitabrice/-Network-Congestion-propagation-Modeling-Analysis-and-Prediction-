@@ -1,0 +1,280 @@
+\chapter{Introduction}\label{ch:intro}
+
+Every router on the Internet keeps a small amount of memory, called a buffer, in
+which packets wait for their turn on the outgoing link. When packets arrive faster
+than the link can send them, the buffer fills. Once it is full, new packets are
+thrown away. This situation is called \emph{congestion}. It shows up for users as
+slow downloads, frozen video calls and long delays in online games.
+
+Most of the traffic on the Internet is carried by TCP, which reacts to lost packets
+by slowing down. A growing share, however, comes from applications such as video
+conferencing and gaming that use UDP and do not slow down when packets are lost.
+Such traffic often arrives in bursts whose lengths are highly variable. A router
+that only reacts after its buffer is already full is always one step behind these
+bursts.
+
+This project asks whether a router can see congestion coming. Concretely, we try to
+predict, every 20 milliseconds, whether the router's queue will become congested
+within the next 100 milliseconds. We combine two tools for this. The first is a
+system of differential equations, the fluid model of Misra, Gong and
+Towsley~\cite{mgt00}, which describes how TCP windows and the queue evolve in time.
+The second is a set of statistical and machine learning predictors trained on data
+from a packet-level network simulator. The mathematics tells us which quantities
+matter; the learned predictors tell us how well those quantities can be used in
+practice.
+
+This chapter gives the background needed for the rest of the report. Section
+\ref{sec:background} explains the main mechanisms: the router queue, TCP congestion
+control, the RED queue management scheme and bursty unresponsive traffic. Section
+\ref{sec:related} reviews related work. Section \ref{sec:problem} states the
+prediction problem precisely, and Section \ref{sec:rq} lists the research questions
+and what this report contributes.
+
+
+\section{Background}\label{sec:background}
+
+\subsection{The bottleneck queue}
+
+We study the simplest setting in which congestion appears: several senders share a
+single link of capacity $C$ bytes per second, called the \emph{bottleneck}. The
+router in front of the bottleneck holds a buffer of $Q_{\max}$ bytes. Let $q(t)$ be
+the number of bytes waiting in the buffer at time $t$, and let $A(t)$ be the total
+rate at which bytes arrive. Ignoring packet granularity, the queue obeys the balance
+equation
+\begin{equation}\label{eq:balance}
+\frac{dq}{dt} = A(t) - C\,\mathbf{1}\{q(t) > 0\}, \qquad 0 \le q(t) \le Q_{\max}.
+\end{equation}
+The indicator says that an empty queue cannot drain any further. When $q$ reaches
+$Q_{\max}$ and $A(t) > C$, the excess arrivals are dropped. Equation
+(\ref{eq:balance}) is the starting point of every fluid model used later in this
+report.
+
+The time a packet spends in the queue is $q/C$. Large buffers therefore reduce loss
+but add delay, a problem that became widely known as \emph{bufferbloat}
+\cite{gettys12}. The goal of queue management is to keep the queue short without
+leaving the link idle.
+
+\subsection{TCP congestion control}
+
+A TCP sender keeps a \emph{congestion window} $W$, the amount of data it may have in
+flight without an acknowledgement. Roughly one window is sent per round-trip time
+$R$, so the sending rate is about $W/R$. The classical rule, introduced by
+Jacobson~\cite{jacobson88}, is additive increase and multiplicative decrease
+(AIMD): the window grows by one packet per round trip while no loss is seen and is
+halved when a loss is detected. This produces the well-known saw-tooth pattern of
+the window and leads to the square-root law: the average throughput of a flow with
+loss probability $p$ is close to $\frac{1}{R}\sqrt{3/(2p)}$ packets per second
+\cite{mathis97}.
+
+The simulator used in this project, ns-3 \cite{ns3}, uses TCP CUBIC
+\cite{cubic08,rfc9438} by default, as does Linux. CUBIC grows its window along a
+cubic curve in time and, on a loss, cuts the window to $\beta = 0.7$ of its value
+instead of one half. On short-delay paths like ours CUBIC runs in its
+``TCP-friendly'' mode, in which it behaves like an AIMD scheme with a smaller
+increase step. Chapter \ref{ch:model} derives that step and uses it in the fluid
+model.
+
+The round-trip time itself depends on the queue. If $a$ is the propagation delay
+of a path, then
+\begin{equation}\label{eq:rtt}
+R(t) = a + \frac{q(t)}{C}.
+\end{equation}
+A growing queue therefore slows TCP down in two ways: through the extra delay and,
+later, through losses.
+
+\subsection{Active queue management and RED}
+
+A router that simply drops packets when its buffer is full is called a drop-tail
+router. Its weakness is that it gives TCP no warning: all flows see losses at the
+same moment, cut their windows together, and the link is then under-used. Active
+queue management (AQM) schemes drop or mark a few packets \emph{before} the buffer
+is full, so that TCP slows down early.
+
+The oldest and best known AQM scheme is Random Early Detection (RED) of Floyd and
+Jacobson~\cite{floyd93}. RED does not look at the instantaneous queue, which
+fluctuates a lot, but at an exponentially weighted moving average $x$ of it. Every
+time a packet arrives, RED updates
+\[
+x \leftarrow (1-w)\,x + w\,q ,
+\]
+where $w$ is a small weight. RED then drops the arriving packet with a probability
+that grows with $x$: it is zero below a lower threshold $\mathrm{MinTh}$, rises
+linearly up to a value $p_{\max}$ at an upper threshold $\mathrm{MaxTh}$, and is one
+when $x$ is very large. The exact drop profile and the way RED spreads its drops
+over time are analysed in Chapter \ref{ch:model}.
+
+In our setting the buffer is $Q_{\max} = 25$ KB, with $\mathrm{MinTh} = 5$ KB and
+$\mathrm{MaxTh} = 15$ KB. We use $\mathrm{MaxTh}$ to define what we call congestion
+(Section \ref{sec:problem}). Newer AQM schemes such as PIE~\cite{pie13} and
+CoDel~\cite{codel12} control queueing delay rather than queue length. They are the
+natural baselines for the second part of the project, where the prediction will be
+used to act on the queue.
+
+\subsection{Bursty, unresponsive traffic}
+
+Measurements of real traffic over the last thirty years have shown that it is far
+from smooth. Leland et al.~\cite{lelad94} found that Ethernet traffic looks bursty
+at every time scale, a property called self-similarity. Willinger et
+al.~\cite{willinger97} explained this through individual sources that alternate
+between ON and OFF periods whose lengths follow a heavy-tailed distribution, and
+Crovella and Bestavros~\cite{crovella97} found the same in web traffic. A standard
+choice for such lengths is the Pareto distribution, whose tail decays like a power
+of $t$ rather than exponentially.
+
+In our experiments one sender produces UDP traffic of this kind. During an ON
+period it sends at a fixed rate of 6 or 8 Mbps, close to the 10 Mbps capacity of
+the link, and it never reacts to loss. We write $B(t)$ for its rate and call it the
+\emph{burst term}. When a long burst arrives, the queue fills within a few tens of
+milliseconds, faster than TCP can respond. Predicting congestion therefore comes
+down, to a large extent, to understanding $B(t)$.
+
+
+\section{Related work}\label{sec:related}
+
+\paragraph{Fluid models of TCP and AQM.}
+Kelly, Maulloo and Tan~\cite{kelly98} described congestion control as a distributed
+optimisation in which sources adjust their rates using price signals from the
+links, and wrote the resulting dynamics as differential equations. Misra, Gong and
+Towsley~\cite{mgt00} derived a fluid model for a network of RED routers carrying
+TCP flows: one stochastic differential equation per flow for the window, coupled
+with the queue equation (\ref{eq:balance}) and with RED's averaging filter.
+Hollot et al.~\cite{hollot01} linearised this model around its equilibrium and used
+control theory to explain when RED oscillates and how to choose its parameters. Low,
+Paganini and Doyle~\cite{low02} give a survey of this line of work. These models
+were built for long-lived TCP flows; they contain no term for traffic that ignores
+congestion. Adding such a term, and checking the result against a packet-level
+simulator, is one of the aims of this project.
+
+\paragraph{Queue management.}
+Besides RED~\cite{floyd93}, many AQM schemes have been proposed. PIE~\cite{pie13}
+and CoDel~\cite{codel12} are now widely deployed and target queueing delay. All of
+them react to the current or recent state of the queue. None of them uses an
+explicit forecast of the queue a short time ahead, which is what this project
+studies.
+
+\paragraph{Learning and networking.}
+Machine learning has been used to design congestion control itself; Remy
+\cite{remy13} searches for sender rules offline for a given model of the network.
+For forecasting from tabular features we use gradient-boosted trees
+(XGBoost~\cite{xgboost16}), and we compare them with recurrent and convolutional
+sequence models, the LSTM~\cite{lstm97} and the temporal convolutional
+network~\cite{tcn18}.
+
+\paragraph{Evaluation.}
+Congestion is a minority event in most of our data, and most of the positive
+examples are easy because the queue is already congested. For such imbalanced
+problems precision--recall curves and average precision are more informative than
+accuracy or ROC curves~\cite{saito15}. Differences between methods are tested with
+the bootstrap~\cite{efron93}, resampling whole simulation runs rather than single
+time steps.
+
+
+\section{Problem statement}\label{sec:problem}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.95, every node/.style={font=\small}]
+  % senders
+  \foreach \yy/\nn/\lab in {1.8/1/TCP 1, 0.6/2/TCP 2, -0.6/3/TCP 3, -1.8/4/UDP}
+    \node[draw, rounded corners, minimum width=1.4cm] (s\nn) at (0,\yy) {\lab};
+  \node[draw, circle, minimum size=1cm] (r0) at (3.4,0) {$R_0$};
+  \node[draw, circle, minimum size=1cm] (r1) at (8.0,0) {$R_1$};
+  \foreach \nn in {1,2,3,4} \draw (s\nn.east) -- (r0);
+  % queue
+  \draw (4.1,-0.35) rectangle (5.6,0.35);
+  \foreach \x in {4.4,4.7,5.0,5.3} \draw (\x,-0.35) -- (\x,0.35);
+  \node at (4.85,0.7) {RED queue};
+  \draw[very thick] (r0) -- (4.1,0);
+  \draw[very thick] (5.6,0) -- node[below=2pt] {$C = 10$ Mbps, 20 ms} (r1);
+  % receivers
+  \foreach \yy/\lab in {1.8/a, 0.6/b, -0.6/c, -1.8/d}
+    \node[draw, rounded corners, minimum width=1.2cm] (d\lab) at (10.8,\yy) {sink};
+  \foreach \lab in {a,b,c,d} \draw (r1) -- (d\lab.west);
+\end{tikzpicture}
+\caption{The dumbbell network studied in this report. Three TCP CUBIC flows with
+different round-trip times and one Pareto ON/OFF UDP source share a single 10 Mbps
+bottleneck guarded by a RED queue.}
+\label{fig:dumbbell}
+\end{figure}
+
+The network is the dumbbell of Figure \ref{fig:dumbbell}. Three TCP flows, with
+propagation round-trip times of 48, 64 and 124 ms, and one UDP ON/OFF source share
+the bottleneck. Time is divided into slots of length $\Delta = 20$ ms. For slot $n$,
+covering $((n-1)\Delta, n\Delta]$, let $\bar q_n$ be the largest queue length seen in
+the slot and $d_n$ the number of packets dropped in it.
+
+\begin{definition}\label{def:congestion}
+Slot $n$ is \emph{congested} if the queue reaches the RED upper threshold or a
+packet is dropped:
+\[
+c_n = \mathbf{1}\{\bar q_n \ge \mathrm{MaxTh} \ \text{ or } \ d_n > 0\}.
+\]
+\end{definition}
+
+\begin{definition}\label{def:label}
+For a horizon of $H$ slots, the \emph{label} of slot $n$ is
+\[
+y_n = \max_{1 \le j \le H} c_{n+j},
+\]
+that is, $y_n = 1$ if at least one of the next $H$ slots is congested. Unless stated
+otherwise $H = 5$, so the horizon is 100 ms.
+\end{definition}
+
+At the end of slot $n$ a predictor may use only information available up to time
+$n\Delta$: the queue, the RED average, drop counts, the TCP windows and round-trip
+times, and the measured UDP arrival rate. It outputs a score $s_n$, and an alarm is
+raised when $s_n$ exceeds a threshold. A label that looks into the future and
+features that look only into the past keep the problem free of leakage.
+
+A slot with $c_n = 1$ is very likely to be followed by another congested slot, so
+predicting $y_n = 1$ there is easy and of little use. The interesting rows are the
+\emph{pre-breach} rows, those with $c_n = 0$, where an alarm is a real early
+warning. Our main score is the average precision computed on these rows only.
+
+\begin{remark}
+The horizon of 100 ms is chosen to be comparable with the round-trip times of the
+TCP flows (48--124 ms). A warning that arrives one round trip before congestion is,
+in principle, early enough for a TCP sender to react to an early drop or mark.
+\end{remark}
+
+
+\section{Research questions and contributions}\label{sec:rq}
+
+The project is organised around three research questions.
+
+\begin{description}
+\item[RQ1.] Can a fluid model of the Misra--Gong--Towsley type, extended with a burst
+term $B(t)$ and using physically meaningful parameter values, describe the queue of
+the simulated network accurately?
+\item[RQ2.] Can congestion be predicted 100 ms in advance, and does the fluid model,
+or the burst term it identifies, help the prediction?
+\item[RQ3.] Can such a warning be used to prevent congestion, for example by making
+RED act early? (This is the subject of the second semester.)
+\end{description}
+
+This report answers RQ1 and RQ2. Its main contributions are as follows.
+
+\begin{enumerate}
+\item A packet-level simulation study in ns-3: 24 settings of the burst process,
+each run with 5 random seeds, turned into a dataset of 179{,}400 time slots with
+checks on its quality.
+\item An extension of the MGT fluid model with an unresponsive burst term, a
+loss-event cap, CUBIC's decrease factor and ns-3's actual RED parameters, with
+only one fitted parameter. We also show that a careless choice of the drain term
+biases the estimate of the burst rate, and how to remove the bias.
+\item A study of the Pareto ON/OFF process explaining why the end of a burst cannot
+be predicted well, based on the residual life of heavy-tailed durations.
+\item A comparison of simple rules, classical time-series forecasts, fluid-model
+forecasts and machine learning models for predicting congestion, all trained and
+scored under the same rules, with bootstrap tests of significance.
+\end{enumerate}
+
+
+\section{Organisation of the report}
+
+Chapter \ref{ch:model} develops the mathematical model: RED's averaging filter and
+drop rule, the TCP window equations, the extended fluid model, the estimator of the
+burst rate, and the properties of Pareto ON/OFF traffic. Chapter 3 describes the
+simulation, the dataset and the numerical solution of the fluid model, and answers
+RQ1. Chapter 4 presents the prediction experiments and answers RQ2. Chapter 5
+summarises the findings and the plan for the second semester.

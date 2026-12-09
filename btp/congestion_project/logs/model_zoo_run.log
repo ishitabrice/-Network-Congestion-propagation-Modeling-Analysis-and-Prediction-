@@ -1,0 +1,35 @@
+  logistic_regression: trained in 2s, val AP 0.953
+  random_forest: trained in 72s, val AP 0.965
+  xgboost: trained in 6s, val AP 0.965
+  mlp: trained in 527s, val AP 0.963
+  training lstm ...
+      epoch 1: val AP 0.953
+      epoch 2: val AP 0.957
+      epoch 3: val AP 0.959
+      epoch 4: val AP 0.960
+      epoch 5: val AP 0.961
+      epoch 6: val AP 0.962
+      epoch 7: val AP 0.962
+      epoch 8: val AP 0.962
+      epoch 9: val AP 0.961
+      epoch 10: val AP 0.962
+  lstm: trained in 156s, val AP 0.962
+  training tcn ...
+      epoch 1: val AP 0.956
+      epoch 2: val AP 0.960
+      epoch 3: val AP 0.960
+      epoch 4: val AP 0.961
+      epoch 5: val AP 0.961
+      epoch 6: val AP 0.962
+      epoch 7: val AP 0.962
+      epoch 8: val AP 0.961
+      epoch 9: val AP 0.962
+      epoch 10: val AP 0.962
+  tcn: trained in 291s, val AP 0.962
+              model  AP_hard  AP_all  AUC_hard  onset_recall  false_alarms_per_min  train_time_s  delta     lo     hi significant  tie_with_xgboost
+      random_forest    0.810   0.960     0.915         0.940                 4.334        71.850  0.005 -0.000  0.009       False              True
+            xgboost    0.806   0.958     0.912         0.949                 5.173         5.927    NaN    NaN    NaN         NaN             False
+                mlp    0.793   0.956     0.908         0.949                10.626       526.540 -0.013 -0.023 -0.003        True             False
+                tcn    0.787   0.953     0.899         0.938                 4.614       291.419 -0.018 -0.031 -0.006        True             False
+               lstm    0.785   0.952     0.899         0.929                 3.496       156.326 -0.020 -0.032 -0.008        True             False
+logistic_regression    0.716   0.940     0.875         0.932                10.207         2.016 -0.090 -0.110 -0.071        True             False

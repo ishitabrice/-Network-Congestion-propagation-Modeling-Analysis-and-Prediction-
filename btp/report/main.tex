@@ -1,0 +1,1113 @@
+% =====================================================================
+%  MA4998P Project-I report -- single self-contained file for Overleaf.
+%  Replace everything in main.tex with this file and click Recompile.
+%  No other files are needed. If you also upload iitglogo.pdf (from the
+%  template zip) the IITG logo appears on the title page.
+%  Search for  FILL IN  to find every placeholder.
+% =====================================================================
+\documentclass[12pt,a4paper]{report}
+
+\usepackage{amsmath,amsthm,amssymb,mathrsfs,setspace}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage[nottoc]{tocbibind}
+\renewcommand{\chaptermark}[1]{\markboth{#1}{}}
+\renewcommand{\sectionmark}[1]{\markright{\thesection\ #1}}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{proposition}[theorem]{Proposition}
+
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\newtheorem{notation}[theorem]{Notation}
+
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\renewcommand{\baselinestretch}{1.5}
+
+\begin{document}
+
+% --------------- Title page -----------------------
+\begin{titlepage}
+\enlargethispage{3cm}
+\begin{center}
+
+\vspace*{-2cm}
+
+\textbf{\Large EARLY PREDICTION OF CONGESTION AT A RED ROUTER USING A FLUID MODEL AND MACHINE LEARNING}
+
+\vfill
+
+ A Project Report Submitted \\
+for the Course \\[1cm]
+
+{\bf\Large\ MA4998P Project ~I }\\[.1in]
+
+ \vfill
+
+{\large \emph{by}}\\[5pt]
+% FILL IN: name(s) and roll number(s); add a second line for a joint project
+{\large\bf {Student Name}}\\[5pt]
+{\large (Roll No. ********)}
+
+\vfill
+\IfFileExists{iitglogo.pdf}{\includegraphics[height=2.5cm]{iitglogo}}{}
+
+\vspace*{0.5cm}
+
+{\em\large to the}\\[10pt]
+{\bf\large DEPARTMENT OF MATHEMATICS} \\[5pt]
+{\bf\large \mbox{INDIAN INSTITUTE OF TECHNOLOGY GUWAHATI}}\\[5pt]
+{\bf\large GUWAHATI - 781039, INDIA}\\[10pt]
+{\it\large November 2026}
+\end{center}
+\end{titlepage}
+
+\clearpage
+
+% --------------- Certificate page -----------------------
+\pagenumbering{roman} \setcounter{page}{2}
+\begin{center}
+{\Large{\bf{CERTIFICATE}}}
+\end{center}
+
+% FILL IN: student name, roll number, him/her
+\noindent
+This is to certify that the work contained in this project report entitled
+``Early Prediction of Congestion at a RED Router Using a Fluid Model and Machine
+Learning'' submitted by Student Name (Roll No.: xxxxxxxxx)
+to the Department of Mathematics, Indian Institute of Technology Guwahati towards
+partial requirement of Bachelor of Technology in Mathematics and Computing has been
+carried out by him/her under my supervision.\\
+
+\noindent
+It is also certified that, along with literature survey, a few new results are
+established, computational implementations have been carried out and simulation
+studies have been carried out by the student under the project.\\
+
+% FILL IN: scores after the Turnitin check
+\noindent
+Turnitin Similarity: \_\_ \% and AI content: \_\_ \%
+
+\vspace{1.5cm}
+
+% FILL IN: student and supervisor names
+\noindent Guwahati - 781039 \hfill (Student Name)
+
+\noindent November 2026 \hfill Project Student(s)
+
+\vspace{1cm}
+
+\noindent Guwahati - 781039 \hfill (Dr./Prof. Name of the Supervisor)
+
+\noindent November 2026 \hfill Project Supervisor
+
+\clearpage
+
+% --------------- Abstract page -----------------------
+\begin{center}
+{\Large{\bf{ABSTRACT}}}
+\end{center}
+
+The main aim of the project is to predict congestion at a router a short time before
+it happens. We study a bottleneck link of 10 Mbps shared by three TCP CUBIC flows and
+one unresponsive UDP source that sends in Pareto-distributed ON/OFF bursts, with the
+RED active queue management scheme at the router. Using the ns-3 simulator we run 120
+experiments covering 24 settings of the burst process and build a dataset of
+179{,}400 time slots of 20 ms each. On the mathematical side we extend the fluid model
+of Misra, Gong and Towsley with a burst term, with the decrease factor of TCP CUBIC
+and with the actual drop behaviour of RED, so that only one parameter has to be
+fitted. We prove that RED drops packets about twice as often as its nominal
+probability, derive the growth rate that makes CUBIC behave like standard TCP, show
+that a common estimate of the burst rate is biased and how to correct it, and use the
+residual life of the Pareto distribution to explain why the end of a burst cannot be
+forecast reliably. The extended model reproduces the simulated queue on unseen runs
+with a coefficient of determination of 0.83, against 0.53 for a conventional
+three-parameter fit. For prediction 100 ms ahead, gradient-boosted trees that are told
+whether a burst is in progress reach an average precision of 0.81 on slots that are
+not yet congested and warn before 95\% of congestion episodes; the burst information
+gives a statistically significant improvement. These results prepare the second part
+of the project, in which the warning will be used to act on the queue before
+congestion occurs.
+
+\clearpage
+
+\tableofcontents
+\clearpage
+\listoffigures
+\listoftables
+
+\newpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+% =====================================================================
+%  CHAPTER 1
+% =====================================================================
+\chapter{Introduction}\label{ch:intro}
+
+Every router on the Internet keeps a small amount of memory, called a buffer, in
+which packets wait for their turn on the outgoing link. When packets arrive faster
+than the link can send them, the buffer fills. Once it is full, new packets are
+thrown away. This situation is called \emph{congestion}. It shows up for users as
+slow downloads, frozen video calls and long delays in online games.
+
+Most of the traffic on the Internet is carried by TCP, which reacts to lost packets
+by slowing down. A growing share, however, comes from applications such as video
+conferencing and gaming that use UDP and do not slow down when packets are lost.
+Such traffic often arrives in bursts whose lengths are highly variable. A router
+that only reacts after its buffer is already full is always one step behind these
+bursts.
+
+This project asks whether a router can see congestion coming. Concretely, we try to
+predict, every 20 milliseconds, whether the router's queue will become congested
+within the next 100 milliseconds. We combine two tools for this. The first is a
+system of differential equations, the fluid model of Misra, Gong and
+Towsley~\cite{mgt00}, which describes how TCP windows and the queue evolve in time.
+The second is a set of statistical and machine learning predictors trained on data
+from a packet-level network simulator. The mathematics tells us which quantities
+matter; the learned predictors tell us how well those quantities can be used in
+practice.
+
+This chapter gives the background needed for the rest of the report. Section
+\ref{sec:background} explains the main mechanisms: the router queue, TCP congestion
+control, the RED queue management scheme and bursty unresponsive traffic. Section
+\ref{sec:related} reviews related work. Section \ref{sec:problem} states the
+prediction problem precisely, and Section \ref{sec:rq} lists the research questions
+and what this report contributes.
+
+
+\section{Background}\label{sec:background}
+
+\subsection{The bottleneck queue}
+
+We study the simplest setting in which congestion appears: several senders share a
+single link of capacity $C$ bytes per second, called the \emph{bottleneck}. The
+router in front of the bottleneck holds a buffer of $Q_{\max}$ bytes. Let $q(t)$ be
+the number of bytes waiting in the buffer at time $t$, and let $A(t)$ be the total
+rate at which bytes arrive. Ignoring packet granularity, the queue obeys the balance
+equation
+\begin{equation}\label{eq:balance}
+\frac{dq}{dt} = A(t) - C\,\mathbf{1}\{q(t) > 0\}, \qquad 0 \le q(t) \le Q_{\max}.
+\end{equation}
+The indicator says that an empty queue cannot drain any further. When $q$ reaches
+$Q_{\max}$ and $A(t) > C$, the excess arrivals are dropped. Equation
+(\ref{eq:balance}) is the starting point of every fluid model used later in this
+report.
+
+The time a packet spends in the queue is $q/C$. Large buffers therefore reduce loss
+but add delay, a problem that became widely known as \emph{bufferbloat}
+\cite{gettys12}. The goal of queue management is to keep the queue short without
+leaving the link idle.
+
+\subsection{TCP congestion control}
+
+A TCP sender keeps a \emph{congestion window} $W$, the amount of data it may have in
+flight without an acknowledgement. Roughly one window is sent per round-trip time
+$R$, so the sending rate is about $W/R$. The classical rule, introduced by
+Jacobson~\cite{jacobson88}, is additive increase and multiplicative decrease
+(AIMD): the window grows by one packet per round trip while no loss is seen and is
+halved when a loss is detected. This produces the well-known saw-tooth pattern of
+the window and leads to the square-root law: the average throughput of a flow with
+loss probability $p$ is close to $\frac{1}{R}\sqrt{3/(2p)}$ packets per second
+\cite{mathis97}.
+
+The simulator used in this project, ns-3 \cite{ns3}, uses TCP CUBIC
+\cite{cubic08,rfc9438} by default, as does Linux. CUBIC grows its window along a
+cubic curve in time and, on a loss, cuts the window to $\beta = 0.7$ of its value
+instead of one half. On short-delay paths like ours CUBIC runs in its
+``TCP-friendly'' mode, in which it behaves like an AIMD scheme with a smaller
+increase step. Chapter \ref{ch:model} derives that step and uses it in the fluid
+model.
+
+The round-trip time itself depends on the queue. If $a$ is the propagation delay
+of a path, then
+\begin{equation}\label{eq:rtt}
+R(t) = a + \frac{q(t)}{C}.
+\end{equation}
+A growing queue therefore slows TCP down in two ways: through the extra delay and,
+later, through losses.
+
+\subsection{Active queue management and RED}
+
+A router that simply drops packets when its buffer is full is called a drop-tail
+router. Its weakness is that it gives TCP no warning: all flows see losses at the
+same moment, cut their windows together, and the link is then under-used. Active
+queue management (AQM) schemes drop or mark a few packets \emph{before} the buffer
+is full, so that TCP slows down early.
+
+The oldest and best known AQM scheme is Random Early Detection (RED) of Floyd and
+Jacobson~\cite{floyd93}. RED does not look at the instantaneous queue, which
+fluctuates a lot, but at an exponentially weighted moving average $x$ of it. Every
+time a packet arrives, RED updates
+\[
+x \leftarrow (1-w)\,x + w\,q ,
+\]
+where $w$ is a small weight. RED then drops the arriving packet with a probability
+that grows with $x$: it is zero below a lower threshold $\mathrm{MinTh}$, rises
+linearly up to a value $p_{\max}$ at an upper threshold $\mathrm{MaxTh}$, and is one
+when $x$ is very large. The exact drop profile and the way RED spreads its drops
+over time are analysed in Chapter \ref{ch:model}.
+
+In our setting the buffer is $Q_{\max} = 25$ KB, with $\mathrm{MinTh} = 5$ KB and
+$\mathrm{MaxTh} = 15$ KB. We use $\mathrm{MaxTh}$ to define what we call congestion
+(Section \ref{sec:problem}). Newer AQM schemes such as PIE~\cite{pie13} and
+CoDel~\cite{codel12} control queueing delay rather than queue length. They are the
+natural baselines for the second part of the project, where the prediction will be
+used to act on the queue.
+
+\subsection{Bursty, unresponsive traffic}
+
+Measurements of real traffic over the last thirty years have shown that it is far
+from smooth. Leland et al.~\cite{leland94} found that Ethernet traffic looks bursty
+at every time scale, a property called self-similarity. Willinger et
+al.~\cite{willinger97} explained this through individual sources that alternate
+between ON and OFF periods whose lengths follow a heavy-tailed distribution, and
+Crovella and Bestavros~\cite{crovella97} found the same in web traffic. A standard
+choice for such lengths is the Pareto distribution, whose tail decays like a power
+of $t$ rather than exponentially.
+
+In our experiments one sender produces UDP traffic of this kind. During an ON
+period it sends at a fixed rate of 6 or 8 Mbps, close to the 10 Mbps capacity of
+the link, and it never reacts to loss. We write $B(t)$ for its rate and call it the
+\emph{burst term}. When a long burst arrives, the queue fills within a few tens of
+milliseconds, faster than TCP can respond. Predicting congestion therefore comes
+down, to a large extent, to understanding $B(t)$.
+
+
+\section{Related work}\label{sec:related}
+
+\paragraph{Fluid models of TCP and AQM.}
+Kelly, Maulloo and Tan~\cite{kelly98} described congestion control as a distributed
+optimisation in which sources adjust their rates using price signals from the
+links, and wrote the resulting dynamics as differential equations. Misra, Gong and
+Towsley~\cite{mgt00} derived a fluid model for a network of RED routers carrying
+TCP flows: one stochastic differential equation per flow for the window, coupled
+with the queue equation (\ref{eq:balance}) and with RED's averaging filter.
+Hollot et al.~\cite{hollot01} linearised this model around its equilibrium and used
+control theory to explain when RED oscillates and how to choose its parameters. Low,
+Paganini and Doyle~\cite{low02} give a survey of this line of work. These models
+were built for long-lived TCP flows; they contain no term for traffic that ignores
+congestion. Adding such a term, and checking the result against a packet-level
+simulator, is one of the aims of this project.
+
+\paragraph{Queue management.}
+Besides RED~\cite{floyd93}, many AQM schemes have been proposed. PIE~\cite{pie13}
+and CoDel~\cite{codel12} are now widely deployed and target queueing delay. All of
+them react to the current or recent state of the queue. None of them uses an
+explicit forecast of the queue a short time ahead, which is what this project
+studies.
+
+\paragraph{Learning and networking.}
+Machine learning has been used to design congestion control itself; Remy
+\cite{remy13} searches for sender rules offline for a given model of the network.
+For forecasting from tabular features we use gradient-boosted trees
+(XGBoost~\cite{xgboost16}), and we compare them with recurrent and convolutional
+sequence models, the LSTM~\cite{lstm97} and the temporal convolutional
+network~\cite{tcn18}.
+
+\paragraph{Evaluation.}
+Congestion is a minority event in most of our data, and most of the positive
+examples are easy because the queue is already congested. For such imbalanced
+problems precision--recall curves and average precision are more informative than
+accuracy or ROC curves~\cite{saito15}. Differences between methods are tested with
+the bootstrap~\cite{efron93}, resampling whole simulation runs rather than single
+time steps.
+
+
+\section{Problem statement}\label{sec:problem}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.95, every node/.style={font=\small}]
+  % senders
+  \foreach \yy/\nn/\lab in {1.8/1/TCP 1, 0.6/2/TCP 2, -0.6/3/TCP 3, -1.8/4/UDP}
+    \node[draw, rounded corners, minimum width=1.4cm] (s\nn) at (0,\yy) {\lab};
+  \node[draw, circle, minimum size=1cm] (r0) at (3.4,0) {$R_0$};
+  \node[draw, circle, minimum size=1cm] (r1) at (8.0,0) {$R_1$};
+  \foreach \nn in {1,2,3,4} \draw (s\nn.east) -- (r0);
+  % queue
+  \draw (4.1,-0.35) rectangle (5.6,0.35);
+  \foreach \x in {4.4,4.7,5.0,5.3} \draw (\x,-0.35) -- (\x,0.35);
+  \node at (4.85,0.7) {RED queue};
+  \draw[very thick] (r0) -- (4.1,0);
+  \draw[very thick] (5.6,0) -- node[below=2pt] {$C = 10$ Mbps, 20 ms} (r1);
+  % receivers
+  \foreach \yy/\lab in {1.8/a, 0.6/b, -0.6/c, -1.8/d}
+    \node[draw, rounded corners, minimum width=1.2cm] (d\lab) at (10.8,\yy) {sink};
+  \foreach \lab in {a,b,c,d} \draw (r1) -- (d\lab.west);
+\end{tikzpicture}
+\caption{The dumbbell network studied in this report. Three TCP CUBIC flows with
+different round-trip times and one Pareto ON/OFF UDP source share a single 10 Mbps
+bottleneck guarded by a RED queue.}
+\label{fig:dumbbell}
+\end{figure}
+
+The network is the dumbbell of Figure \ref{fig:dumbbell}. Three TCP flows, with
+propagation round-trip times of 48, 64 and 124 ms, and one UDP ON/OFF source share
+the bottleneck. Time is divided into slots of length $\Delta = 20$ ms. For slot $n$,
+covering $((n-1)\Delta, n\Delta]$, let $\bar q_n$ be the largest queue length seen in
+the slot and $d_n$ the number of packets dropped in it.
+
+\begin{definition}\label{def:congestion}
+Slot $n$ is \emph{congested} if the queue reaches the RED upper threshold or a
+packet is dropped:
+\[
+c_n = \mathbf{1}\{\bar q_n \ge \mathrm{MaxTh} \ \text{ or } \ d_n > 0\}.
+\]
+\end{definition}
+
+\begin{definition}\label{def:label}
+For a horizon of $H$ slots, the \emph{label} of slot $n$ is
+\[
+y_n = \max_{1 \le j \le H} c_{n+j},
+\]
+that is, $y_n = 1$ if at least one of the next $H$ slots is congested. Unless stated
+otherwise $H = 5$, so the horizon is 100 ms.
+\end{definition}
+
+At the end of slot $n$ a predictor may use only information available up to time
+$n\Delta$: the queue, the RED average, drop counts, the TCP windows and round-trip
+times, and the measured UDP arrival rate. It outputs a score $s_n$, and an alarm is
+raised when $s_n$ exceeds a threshold. A label that looks into the future and
+features that look only into the past keep the problem free of leakage.
+
+A slot with $c_n = 1$ is very likely to be followed by another congested slot, so
+predicting $y_n = 1$ there is easy and of little use. The interesting rows are the
+\emph{pre-breach} rows, those with $c_n = 0$, where an alarm is a real early
+warning. Our main score is the average precision computed on these rows only.
+
+\begin{remark}
+The horizon of 100 ms is chosen to be comparable with the round-trip times of the
+TCP flows (48--124 ms). A warning that arrives one round trip before congestion is,
+in principle, early enough for a TCP sender to react to an early drop or mark.
+\end{remark}
+
+
+\section{Research questions and contributions}\label{sec:rq}
+
+The project is organised around three research questions.
+
+\begin{description}
+\item[RQ1.] Can a fluid model of the Misra--Gong--Towsley type, extended with a burst
+term $B(t)$ and using physically meaningful parameter values, describe the queue of
+the simulated network accurately?
+\item[RQ2.] Can congestion be predicted 100 ms in advance, and does the fluid model,
+or the burst term it identifies, help the prediction?
+\item[RQ3.] Can such a warning be used to prevent congestion, for example by making
+RED act early? (This is the subject of the second semester.)
+\end{description}
+
+This report answers RQ1 and RQ2. Its main contributions are as follows.
+
+\begin{enumerate}
+\item A packet-level simulation study in ns-3: 24 settings of the burst process,
+each run with 5 random seeds, turned into a dataset of 179{,}400 time slots with
+checks on its quality.
+\item An extension of the MGT fluid model with an unresponsive burst term, a
+loss-event cap, CUBIC's decrease factor and ns-3's actual RED parameters, with
+only one fitted parameter. We also show that a careless choice of the drain term
+biases the estimate of the burst rate, and how to remove the bias.
+\item A study of the Pareto ON/OFF process explaining why the end of a burst cannot
+be predicted well, based on the residual life of heavy-tailed durations.
+\item A comparison of simple rules, classical time-series forecasts, fluid-model
+forecasts and machine learning models for predicting congestion, all trained and
+scored under the same rules, with bootstrap tests of significance.
+\end{enumerate}
+
+
+\section{Organisation of the report}
+
+Chapter \ref{ch:model} develops the mathematical model: RED's averaging filter and
+drop rule, the TCP window equations, the extended fluid model, the estimator of the
+burst rate, and the properties of Pareto ON/OFF traffic. Chapter 3 describes the
+simulation, the dataset and the numerical solution of the fluid model, and answers
+RQ1. Chapter 4 presents the prediction experiments and answers RQ2. Chapter 5
+summarises the findings and the plan for the second semester.
+
+
+% =====================================================================
+%  CHAPTER 2
+% =====================================================================
+\chapter{Mathematical Model}\label{ch:model}
+
+This chapter builds the fluid model used in the rest of the report. We treat packets
+as a continuous flow and describe the network by a small system of differential
+equations: one for each TCP window, one for the queue and one for RED's average. The
+model follows Misra, Gong and Towsley~\cite{mgt00}, with three changes. It includes
+a term $B(t)$ for unresponsive burst traffic, it uses the decrease factor of TCP
+CUBIC instead of one half, and it takes RED's parameters from the simulator instead
+of fitting them.
+
+Section \ref{sec:red} studies RED: how its moving average behaves in continuous
+time and how often it actually drops packets. Section \ref{sec:tcp} gives the window
+equation and the growth rate that makes CUBIC behave like standard TCP. Section
+\ref{sec:fluid} puts the pieces together. Section \ref{sec:bhat} shows how the burst
+rate can be estimated from quantities a router can measure, and what goes wrong if
+the drain term is chosen carelessly. Section \ref{sec:pareto} studies the Pareto
+ON/OFF burst process and proves the property that limits how well bursts can be
+forecast. Section \ref{sec:numerics} describes the numerical scheme.
+
+Table \ref{tab:notation} collects the notation.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lll}
+\hline
+Symbol & Meaning & Value used \\
+\hline
+$C$ & bottleneck capacity & $10$ Mbps $= 1.25\times 10^{6}$ B/s \\
+$Q_{\max}$ & buffer size & $25{,}000$ B \\
+$q(t)$ & queue length & bytes \\
+$x(t)$ & RED average queue & bytes \\
+$w$ & RED averaging weight & $0.02$ \\
+$\mathrm{MinTh},\ \mathrm{MaxTh}$ & RED thresholds & $5{,}000$ B, $15{,}000$ B \\
+$p_{\max}$ & RED maximum drop probability & $0.02$ \\
+$N$ & number of TCP flows & $3$ \\
+$W_i(t)$ & congestion window of flow $i$ & packets \\
+$M$ & payload per packet & $1{,}000$ B \\
+$\gamma$ & wire bytes per payload byte & $1052/1000$ \\
+$a_i$ & propagation round-trip time of flow $i$ & $48,\ 64,\ 124$ ms \\
+$R_i(t)$ & round-trip time, $a_i + q(t)/C$ & seconds \\
+$\beta$ & CUBIC multiplicative decrease & $0.7$ \\
+$\alpha$ & additive increase per round trip & packets \\
+$\rho$ & loss-reaction factor (fitted) & --- \\
+$B(t)$ & rate of the UDP burst source & bytes/s \\
+$\Delta$ & length of a time slot & $20$ ms \\
+\hline
+\end{tabular}
+\caption{Notation and the values used in the simulations.}
+\label{tab:notation}
+\end{table}
+
+
+\section{The RED queue}\label{sec:red}
+
+\subsection{The averaging filter in continuous time}
+
+RED updates its average on every packet arrival:
+\begin{equation}\label{eq:ewma}
+x_{k+1} = (1-w)\,x_k + w\,q_k ,
+\end{equation}
+where $q_k$ is the queue length seen by the $k$-th arriving packet. A fluid model
+needs a version of this rule in continuous time.
+
+\begin{proposition}\label{prop:ewma}
+Suppose packets arrive at a constant rate $\lambda$ and the queue stays equal to a
+constant $q$ over an interval of length $\tau$. Then
+\[
+x(t+\tau) - q = e^{-K\tau}\,\bigl(x(t) - q\bigr), \qquad K = -\lambda \ln(1-w),
+\]
+so that, in the limit of small $\tau$, the average satisfies
+\begin{equation}\label{eq:xdot}
+\frac{dx}{dt} = K\,\bigl(q(t) - x(t)\bigr).
+\end{equation}
+\end{proposition}
+
+\begin{proof}
+Subtracting $q$ from both sides of (\ref{eq:ewma}) gives
+$x_{k+1} - q = (1-w)(x_k - q)$. After $m$ arrivals,
+$x_{k+m} - q = (1-w)^m (x_k - q)$. In an interval of length $\tau$ there are
+$m = \lambda\tau$ arrivals, and $(1-w)^{\lambda\tau} = e^{\lambda\tau\ln(1-w)} =
+e^{-K\tau}$. This is the solution of the linear equation (\ref{eq:xdot}) with $q$
+held constant, and letting $\tau \to 0$ gives (\ref{eq:xdot}) for a slowly varying
+$q(t)$.
+\end{proof}
+
+\begin{remark}
+When the link is busy, packets leave at rate $C/M$, and in a stable queue they
+arrive at about the same rate, so we take $\lambda = C/M = 1250$ packets per second.
+With $w = 0.02$ this gives $K \approx 25.3\ \mathrm{s}^{-1}$, a time constant of
+about 40 ms. The default weight in ns-3 is $w = 0.002$, which gives a time constant
+of about 0.4 s. With that value the average reacted so slowly in our first
+experiments that most losses were plain buffer overflows and RED hardly ever acted
+early. This is why we use $w = 0.02$.
+\end{remark}
+
+\subsection{The drop profile}
+
+RED computes a base drop probability from the average queue. We use the ``gentle''
+form, which is the default in ns-3.
+
+\begin{definition}\label{def:redp}
+The base drop probability of RED is
+\[
+p_b(x) =
+\begin{cases}
+0, & x < \mathrm{MinTh},\\[2pt]
+p_{\max}\,\dfrac{x - \mathrm{MinTh}}{\mathrm{MaxTh}-\mathrm{MinTh}}, & \mathrm{MinTh} \le x < \mathrm{MaxTh},\\[8pt]
+p_{\max} + (1-p_{\max})\,\dfrac{x-\mathrm{MaxTh}}{\mathrm{MaxTh}}, & \mathrm{MaxTh} \le x < 2\,\mathrm{MaxTh},\\[8pt]
+1, & x \ge 2\,\mathrm{MaxTh}.
+\end{cases}
+\]
+\end{definition}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[xscale=0.33, yscale=3.2]
+  \draw[->] (0,0) -- (32,0) node[right] {$x$ (KB)};
+  \draw[->] (0,0) -- (0,1.12) node[above] {$p_b(x)$};
+  \draw[thick] (0,0) -- (5,0) -- (15,0.12) -- (30,1) -- (31.5,1);
+  \draw[dashed] (15,0) -- (15,0.12);
+  \draw[dashed] (30,0) -- (30,1);
+  \node[below] at (5,0) {$5$};
+  \node[below] at (15,0) {$15$};
+  \node[below] at (30,0) {$30$};
+  \node[left] at (0,1) {$1$};
+  \draw (-0.2,1) -- (0.2,1);
+  \node[left] at (0,0.12) {$p_{\max}$};
+  \draw (-0.2,0.12) -- (0.2,0.12);
+\end{tikzpicture}
+\caption{RED's base drop probability as a function of the average queue (gentle
+mode, MinTh $=5$ KB, MaxTh $=15$ KB). The rise from $0$ to $p_{\max}$ is drawn
+exaggerated; in our setting $p_{\max} = 0.02$.}
+\label{fig:redp}
+\end{figure}
+
+\subsection{How often RED really drops}
+
+RED does not simply drop each packet independently with probability $p_b$. Floyd and
+Jacobson~\cite{floyd93} wanted drops to be spread out evenly, so RED counts the
+packets since the last drop and uses an adjusted probability. If the $n$-th packet
+after a drop arrives, it is dropped with probability
+\begin{equation}\label{eq:pa}
+p_a(n) = \frac{p_b}{1 - (n-1)\,p_b}.
+\end{equation}
+The following result shows that this rule makes the gap between drops uniformly
+distributed, and that the long-run drop fraction is nearly twice $p_b$.
+
+\begin{proposition}\label{prop:uniform}
+Let $p_b$ be constant with $1/p_b = L$ an integer, and let $G$ be the number of
+packets from one drop up to and including the next. Under rule (\ref{eq:pa}),
+\[
+\mathbb{P}(G > n) = 1 - n\,p_b, \qquad n = 0, 1, \dots, L,
+\]
+so $G$ is uniformly distributed on $\{1,2,\dots,L\}$. Consequently the long-run
+fraction of dropped packets is
+\begin{equation}\label{eq:peff}
+p_{\mathrm{eff}} = \frac{1}{\mathbb{E}[G]} = \frac{2\,p_b}{1+p_b}.
+\end{equation}
+\end{proposition}
+
+\begin{proof}
+Packet $n$ is not dropped, given that none of the packets $1,\dots,n-1$ was, with
+probability
+\[
+1 - \frac{p_b}{1-(n-1)p_b} = \frac{1 - n\,p_b}{1-(n-1)\,p_b}.
+\]
+Multiplying these factors for $n = 1,\dots,m$, the product telescopes:
+\[
+\mathbb{P}(G > m) = \prod_{n=1}^{m} \frac{1 - n\,p_b}{1-(n-1)\,p_b}
+= \frac{1 - m\,p_b}{1 - 0\cdot p_b} = 1 - m\,p_b .
+\]
+Hence $\mathbb{P}(G = m) = \mathbb{P}(G>m-1) - \mathbb{P}(G>m) = p_b$ for
+$m = 1,\dots,L$, and $\mathbb{P}(G > L) = 0$. So $G$ is uniform on $\{1,\dots,L\}$
+and $\mathbb{E}[G] = (L+1)/2 = (1+p_b)/(2p_b)$. The gaps between successive drops
+are independent and identically distributed, so by the renewal reward theorem the
+long-run fraction of dropped packets is $1/\mathbb{E}[G]$, which is
+(\ref{eq:peff}).
+\end{proof}
+
+\begin{remark}
+For small $p_b$ we have $p_{\mathrm{eff}} \approx 2p_b$: RED drops about twice as
+often as the base probability suggests. A fluid model that uses $p_b$ directly
+underestimates the losses seen by TCP by a factor of two. We therefore use
+$p_{\mathrm{eff}}(x) = 2p_b(x)/(1+p_b(x))$ in the model. This is a known property of
+the algorithm, not a fitted correction.
+\end{remark}
+
+
+\section{TCP windows}\label{sec:tcp}
+
+\subsection{The window equation}
+
+In the model of \cite{mgt00} the window $W_i$ of flow $i$ grows by one packet per
+round trip and is halved at every loss. Losses arrive at the sender one round trip
+after they happen. We use the more general form
+\begin{equation}\label{eq:wdot}
+\frac{dW_i}{dt} = \frac{\alpha}{R_i(t)} \;-\; \rho\,(1-\beta)\,W_i(t)\,\lambda_i(t),
+\end{equation}
+where $\alpha$ is the increase per round trip in packets, $\beta$ is the fraction of
+the window kept after a loss, and $\lambda_i(t)$ is the rate of loss
+\emph{events} seen by the flow. The factor $\rho$ is the one free parameter of the
+model; $\rho = 1$ means that every loss event cuts the window by exactly the amount
+CUBIC prescribes.
+
+A flow sends $W_i/R_i$ packets per second, and a fraction of them is lost. TCP,
+however, reduces its window at most once per round trip, however many packets of
+that window are lost. We therefore cap the loss-event rate at one per round trip:
+\begin{equation}\label{eq:lambda}
+\lambda_i(t) = \min\left\{ \frac{W_i(t)}{R_i(t)}\,\tilde p\bigl(t - R_i(t)\bigr),\
+\frac{1}{R_i(t)} \right\},
+\end{equation}
+where $\tilde p(t)$ is the total fraction of packets lost at the router at time $t$
+(Section \ref{sec:fluid}). Without the cap, a burst that causes many drops in a
+short time would cut the windows far more than real TCP does.
+
+\subsection{CUBIC in its TCP-friendly region}
+
+CUBIC keeps $\beta = 0.7$ of its window after a loss. On paths with short round-trip
+times, such as ours, the cubic growth curve is slower than standard TCP, and CUBIC
+switches to a mode in which it grows linearly so that it receives the same
+throughput as standard TCP. The growth step that achieves this is given by the
+following result.
+
+\begin{proposition}\label{prop:friendly}
+Consider an AIMD flow that adds $\alpha$ packets to its window per round trip, keeps a
+fraction $\beta$ of the window at each loss, has constant round-trip time $R$, and
+sees one loss every $1/p$ packets. In the periodic regime its average throughput is
+\[
+T(\alpha,\beta) = \frac{1}{R}\sqrt{\frac{\alpha\,(1+\beta)}{2\,p\,(1-\beta)}} .
+\]
+In particular $T(\alpha,\beta) = T(1,\tfrac12)$, the throughput of standard TCP, if
+and only if
+\begin{equation}\label{eq:alpha}
+\alpha = \frac{3\,(1-\beta)}{1+\beta}.
+\end{equation}
+\end{proposition}
+
+\begin{proof}
+In the periodic regime the window climbs from $\beta W$ to $W$ and is then cut back.
+Climbing takes $(1-\beta)W/\alpha$ round trips. The window grows linearly, so its
+mean over a cycle is $(1+\beta)W/2$, and the number of packets sent in one cycle is
+\[
+\frac{(1+\beta)W}{2}\cdot\frac{(1-\beta)W}{\alpha} = \frac{(1-\beta^2)\,W^2}{2\alpha}.
+\]
+There is one loss per cycle, so this number equals $1/p$, which gives
+$W = \sqrt{2\alpha/\bigl(p(1-\beta^2)\bigr)}$. The throughput is the mean window
+divided by $R$:
+\[
+T = \frac{(1+\beta)W}{2R} = \frac{1}{R}\sqrt{\frac{(1+\beta)^2}{4}\cdot
+\frac{2\alpha}{p\,(1-\beta)(1+\beta)}} = \frac{1}{R}\sqrt{\frac{\alpha(1+\beta)}{2p(1-\beta)}}.
+\]
+For $\alpha = 1$, $\beta = 1/2$ this is $\frac1R\sqrt{3/(2p)}$, the square-root law.
+Setting the two expressions equal gives $\alpha(1+\beta)/(1-\beta) = 3$, which is
+(\ref{eq:alpha}).
+\end{proof}
+
+\begin{remark}
+For CUBIC, $\beta = 0.7$ gives $\alpha = 0.9/1.7 \approx 0.53$ packets per round
+trip. We use this value in (\ref{eq:wdot}) and check it against the window traces of
+the simulator in Chapter 3.
+\end{remark}
+
+
+\section{The extended fluid model}\label{sec:fluid}
+
+We now collect the equations. Each TCP flow sends $\gamma M W_i/R_i$ bytes per second
+on the wire, where the factor $\gamma = 1.052$ accounts for the 52 bytes of IP and
+TCP headers on each 1000-byte segment; the router's queue counts these bytes too.
+The UDP source adds $B(t)$. The loss fraction at the router combines RED's early drops
+with overflow of a full buffer:
+\[
+\tilde p(t) = 1 - \bigl(1 - p_{\mathrm{eff}}(x(t))\bigr)\bigl(1 - p_{\mathrm{ov}}(t)\bigr),
+\]
+where $p_{\mathrm{ov}}(t)$ is the fraction of arrivals that cannot fit when
+$q = Q_{\max}$, and is zero otherwise.
+
+\begin{definition}\label{def:model}
+The \emph{extended fluid model} is the system
+\begin{eqnarray}
+\frac{dW_i}{dt} &=& \frac{\alpha}{R_i(t)} - \rho\,(1-\beta)\,W_i(t)\,\lambda_i(t),
+\qquad i = 1,\dots,N, \label{eq:m1}\\
+\frac{dq}{dt} &=& \Bigl(\sum_{i=1}^{N} \frac{\gamma M\, W_i(t)}{R_i(t)} + B(t)\Bigr)
+\bigl(1-\tilde p(t)\bigr) - C, \label{eq:m2}\\
+\frac{dx}{dt} &=& K\,\bigl(q(t) - x(t)\bigr), \label{eq:m3}
+\end{eqnarray}
+with $R_i(t) = a_i + q(t)/C$, $\lambda_i$ given by (\ref{eq:lambda}), and the queue
+kept in $[0, Q_{\max}]$: the right side of (\ref{eq:m2}) is set to zero when $q = 0$
+and it is negative, or when $q = Q_{\max}$ and it is positive. The windows are kept
+at or above one packet.
+\end{definition}
+
+The physical constants $C$, $Q_{\max}$, the RED parameters, $M$, $\gamma$, $\beta$,
+$\alpha$ and $K$ are all fixed by the simulator or by the analysis above. The
+propagation times $a_i$ are taken as the smallest round-trip times measured for each
+flow. Only $\rho$ is fitted to data.
+
+\begin{remark}
+The original model of \cite{mgt00} is the special case $\alpha = 1$, $\beta = 1/2$,
+$\rho = 1$, $B \equiv 0$, without the cap in (\ref{eq:lambda}) and with $p_b$ in place
+of $p_{\mathrm{eff}}$. In early experiments we fitted that model with three free
+parameters ($p_{\max}$, the loss reaction and an extra delay). It matched the
+training data reasonably well, but only with values that make no physical sense,
+because errors in one parameter were compensated by the others. Fixing everything
+that is known and fitting a single number avoids this.
+\end{remark}
+
+\begin{remark}
+Equation (\ref{eq:m2}) without the burst term cannot explain a queue that rises while
+the TCP windows are steady. In our data such rises happen almost only during UDP
+bursts, so the term $B(t)$ is not a small correction; it drives most of the large
+excursions of the queue.
+\end{remark}
+
+
+\section{Estimating the burst rate}\label{sec:bhat}
+
+A router does not know $B(t)$ directly unless it classifies flows. The fluid model
+suggests an estimate: whatever part of the queue's growth TCP cannot explain must
+come from the burst. We work in slots of length $\Delta$. In slot $n$ let $\Delta q_n$
+be the change in queue length, $\hat S_n$ the TCP sending rate computed from the
+windows and round-trip times, and $D_n$ the number of bytes the router actually sent
+on the link, divided by $\Delta$.
+
+\begin{definition}\label{def:bhat}
+The \emph{burst estimate} in slot $n$ is
+\[
+\hat B_n = \frac{\Delta q_n}{\Delta} - \bigl(\hat S_n - D_n\bigr).
+\]
+\end{definition}
+
+Bytes are conserved: what enters the queue either stays or leaves. If $A_n$ is the
+admitted arrival rate in the slot, $\Delta q_n/\Delta = A_n - D_n$, and $A_n = S_n +
+B_n$, where $S_n$ and $B_n$ are the true TCP and UDP rates. So $\hat B_n = B_n + (S_n -
+\hat S_n)$, and the estimate is exact when the TCP rate is estimated without error.
+
+A tempting simplification is to replace the measured departures $D_n$ by the
+capacity $C$, as in (\ref{eq:balance}), and to correct only slots in which the queue
+is empty from start to end. The next result shows that this leaves a bias.
+
+\begin{lemma}\label{lem:bias}
+Suppose that in slot $n$ the queue is empty, and the link idle, for a fraction
+$\theta_n \in [0,1]$ of the slot. Let $\hat B^{C}_n = \Delta q_n/\Delta - (\hat S_n -
+C)$. If $\hat S_n = S_n$, then
+\[
+\hat B^{C}_n = B_n + \theta_n\, C .
+\]
+\end{lemma}
+
+\begin{proof}
+The link sends at rate $C$ while it is busy and at rate $0$ while it is idle, so
+$D_n = (1-\theta_n)C$. By conservation, $\Delta q_n/\Delta = S_n + B_n - (1-\theta_n)C$.
+Substituting,
+$\hat B^{C}_n = S_n + B_n - (1-\theta_n)C - S_n + C = B_n + \theta_n C$.
+\end{proof}
+
+\begin{remark}
+Slots in which the queue is empty throughout ($\theta_n = 1$, $\Delta q_n = 0$) are easy
+to detect and correct. Slots in which the queue empties part of the way through
+($0 < \theta_n < 1$) are not, and they are common when TCP alone does not fill the
+link. In our data the simple estimate $\hat B^{C}$ was biased upward by about $11\%$ of
+$C$ in slots without any burst, and by about $32\%$ of $C$ in slots where the queue
+emptied part of the way through. Using the measured departures, as in Definition
+\ref{def:bhat}, reduced the bias to $2\%$ of $C$. Since a router always knows how many
+bytes it has sent, $D_n$ is available in practice.
+\end{remark}
+
+
+\section{Heavy-tailed bursts}\label{sec:pareto}
+
+The UDP source alternates between ON periods, during which it sends at a fixed rate,
+and OFF periods, during which it is silent. The lengths of the periods are independent
+and Pareto distributed, the ON and OFF periods each with their own parameters.
+
+\begin{definition}\label{def:pareto}
+A random variable $T$ has the \emph{Pareto distribution} with scale $x_m > 0$ and
+shape $k > 0$ if
+\[
+\mathbb{P}(T > t) = \left(\frac{x_m}{t}\right)^{k}, \qquad t \ge x_m .
+\]
+\end{definition}
+
+For $k > 1$ the mean is $\mathbb{E}[T] = k\,x_m/(k-1)$, and for $k \le 2$ the variance
+is infinite. We use shapes $k = 1.3$ and $k = 1.6$, so the mean is finite but the
+variance is not. In the simulator the scale is set from the desired mean as
+$x_m = \mathbb{E}[T]\,(k-1)/k$; for example, a mean ON time of 0.6 s with $k = 1.3$
+gives $x_m \approx 0.14$ s.
+
+\subsection{Estimating the parameters}
+
+\begin{proposition}\label{prop:mle}
+Let $t_1,\dots,t_n$ be independent observations of a Pareto$(x_m,k)$ variable. The
+maximum likelihood estimators are
+\[
+\hat x_m = \min_j t_j, \qquad \hat k = \frac{n}{\sum_{j=1}^{n} \ln (t_j/\hat x_m)} .
+\]
+\end{proposition}
+
+\begin{proof}
+The density is $f(t) = k\,x_m^{k}\,t^{-k-1}$ for $t \ge x_m$. The log-likelihood is
+\[
+\ell(x_m,k) = n\ln k + n k \ln x_m - (k+1)\sum_{j} \ln t_j,
+\qquad x_m \le \min_j t_j ,
+\]
+and $-\infty$ otherwise. For fixed $k > 0$ it increases in $x_m$, so it is maximised
+at the largest allowed value, $\hat x_m = \min_j t_j$. Then
+$\partial \ell/\partial k = n/k + n\ln\hat x_m - \sum_j \ln t_j = 0$ gives $\hat k$.
+The second derivative $-n/k^2$ is negative, so this is a maximum.
+\end{proof}
+
+\begin{remark}
+The estimator $\hat x_m = \min_j t_j$ is meaningful only for data from a single
+Pareto law. If periods from settings with different scales are pooled, the minimum
+comes from the setting with the smallest scale and $\hat k$ is pulled towards one.
+In our data, pooling all training runs gave $\hat k \approx 1.01$, while fits within
+each setting recovered shapes close to the true 1.3 and 1.6. In the forecasts we
+therefore take the shape from the per-setting fits and learn the scale separately
+for each run from that run's own past periods.
+\end{remark}
+
+\subsection{Why the end of a burst is hard to predict}
+
+To forecast the burst over the next $h$ seconds, a router needs the probability that
+the current period continues, given how long it has already lasted. For the Pareto
+law this probability behaves very differently from the memoryless exponential law.
+
+\begin{proposition}\label{prop:residual}
+Let $T$ be Pareto$(x_m,k)$ with $k > 1$, and let $a \ge x_m$. Then for $s \ge 0$
+\begin{equation}\label{eq:condsurv}
+\mathbb{P}(T > a + s \mid T > a) = \left(\frac{a}{a+s}\right)^{k},
+\end{equation}
+and the mean residual life is
+\begin{equation}\label{eq:mrl}
+\mathbb{E}[\,T - a \mid T > a\,] = \frac{a}{k-1}.
+\end{equation}
+In particular the mean residual life grows linearly with the age $a$, and the hazard
+rate $h(t) = k/t$ decreases with $t$.
+\end{proposition}
+
+\begin{proof}
+For $a \ge x_m$,
+\[
+\mathbb{P}(T > a+s \mid T > a) = \frac{(x_m/(a+s))^{k}}{(x_m/a)^{k}}
+= \left(\frac{a}{a+s}\right)^{k}.
+\]
+Integrating this over $s$,
+\[
+\mathbb{E}[T-a \mid T>a] = \int_0^\infty \left(\frac{a}{a+s}\right)^{k} ds
+= a^{k}\left[\frac{(a+s)^{1-k}}{1-k}\right]_0^\infty = \frac{a^{k}\,a^{1-k}}{k-1}
+= \frac{a}{k-1},
+\]
+where the term at infinity vanishes because $k>1$. The hazard rate is
+$h(t) = f(t)/\mathbb{P}(T>t) = k x_m^k t^{-k-1}/(x_m/t)^k = k/t$.
+\end{proof}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[xscale=24, yscale=4]
+  \draw[->] (0,0) -- (0.21,0) node[right] {$s$ (s)};
+  \draw[->] (0,0) -- (0,1.1) node[above] {$\mathbb{P}(T > a+s \mid T>a)$};
+  \foreach \tk in {0.05,0.1,0.15,0.2} {
+    \draw (\tk,0) -- (\tk,-0.02) node[below] {\tk};
+  }
+  \foreach \vv in {0.5,1} {
+    \draw (0,\vv) -- (-0.003,\vv) node[left] {\vv};
+  }
+  \draw[thick, domain=0:0.2, samples=60] plot (\x, {pow(0.1/(0.1+\x),1.3)});
+  \draw[thick, dashed, domain=0:0.2, samples=60] plot (\x, {pow(0.5/(0.5+\x),1.3)});
+  \draw[thick, dotted, domain=0:0.2, samples=60] plot (\x, {pow(2.0/(2.0+\x),1.3)});
+  \node[right] at (0.2, {pow(0.1/0.3,1.3)}) {$a=0.1$ s};
+  \node[right] at (0.2, {pow(0.5/0.7,1.3)}) {$a=0.5$ s};
+  \node[right] at (0.2, {pow(2.0/2.2,1.3)}) {$a=2$ s};
+\end{tikzpicture}
+\caption{Probability that a Pareto ON period ($k = 1.3$) lasts at least $s$ more
+seconds, given that it has already lasted $a$ seconds. The older the burst, the more
+likely it is to continue through a short horizon.}
+\label{fig:condsurv}
+\end{figure}
+
+\begin{remark}\label{rem:unpredictable}
+Proposition \ref{prop:residual} explains a result that appears in Chapter 4. Over a
+horizon of $h = 0.1$ s the probability that a burst of age $a$ ends is
+$1 - (a/(a+h))^{k}$. For $k = 1.5$ this is about $0.24$ when $a = 0.5$ s and about
+$0.07$ when $a = 2$ s. So, whatever the age, the most likely outcome is that the
+burst continues, and the forecast ``the burst goes on'' is hard to beat. A burst that
+is about to end looks, from the router, exactly like one that will continue. For an
+exponential law the conditional probability would not depend on $a$ at all, and the
+age of the burst would carry no information. The Pareto law sits in between: the age
+helps a little, but never enough to call the end of a burst with confidence.
+\end{remark}
+
+\begin{corollary}\label{cor:forecast}
+Let a burst of rate $r$ be ON with age $a \ge x_m$, and assume no new burst starts
+within the horizon. Then the expected burst rate $s$ seconds ahead is
+\[
+\mathbb{E}[B(t+s)] = r\left(\frac{a}{a+s}\right)^{k},
+\]
+and the expected mean rate over a horizon of length $h$ is
+$\frac{r}{h}\int_0^h \bigl(\frac{a}{a+s}\bigr)^k ds$. If the source is OFF with age
+$a$, the probability that it has switched ON by time $t+s$ is
+$1 - \bigl(\max(a,x_m^{\mathrm{off}})/\max(a+s,x_m^{\mathrm{off}})\bigr)^{k_{\mathrm{off}}}$.
+\end{corollary}
+
+\begin{proof}
+$B(t+s) = r$ if the period is still ON at time $t+s$ and $0$ otherwise, so its mean
+is $r$ times (\ref{eq:condsurv}). The mean over the horizon follows by integrating.
+For the OFF case, the formula is one minus the conditional survival of the OFF
+period, where the maximum with $x_m^{\mathrm{off}}$ covers ages below the scale, at
+which the period cannot yet have ended.
+\end{proof}
+
+These expressions are the ``Pareto'' burst forecast used in Chapter 4. They are
+compared with two simpler forecasts: holding the current burst rate constant, and
+ignoring the burst altogether.
+
+
+\section{Numerical solution}\label{sec:numerics}
+
+The system (\ref{eq:m1})--(\ref{eq:m3}) has $N + 2 = 5$ state variables. We solve it
+with the classical fourth-order Runge--Kutta method. Writing $y = (W_1,\dots,W_N,q,x)$
+and $\dot y = F(t,y)$, one step of size $h$ is
+\begin{eqnarray*}
+k_1 &=& F(t, y), \qquad k_2 = F\bigl(t + \tfrac h2,\ y + \tfrac h2 k_1\bigr),\\
+k_3 &=& F\bigl(t + \tfrac h2,\ y + \tfrac h2 k_2\bigr), \qquad
+k_4 = F(t + h,\ y + h k_3),\\
+y(t+h) &=& y(t) + \tfrac h6\,(k_1 + 2k_2 + 2k_3 + k_4),
+\end{eqnarray*}
+followed by projecting $q$ back into $[0,Q_{\max}]$ and $W_i$ to at least one packet.
+We use $h = 0.5$ ms, which is small compared with the shortest time scales in the
+model: the RED time constant of about 40 ms and the shortest round-trip time of
+48 ms.
+
+The delayed loss signal $\tilde p(t - R_i)$ in (\ref{eq:lambda}) makes the system a
+delay differential equation. We keep the values of $\tilde p$ from the last 0.4 s in
+a circular buffer with one entry per step and read the entry that lies $R_i(t)$ in
+the past. The delayed value is held fixed within each Runge--Kutta step.
+
+The input $B(t)$ is piecewise constant over the 20 ms slots, so the right-hand side
+jumps at every slot boundary. Explicit methods with a fixed small step are not
+troubled by this. To check the accuracy of the scheme independently, we also solve
+the system with the implicit Radau IIA method~\cite{hairer96}, restarting the solver
+at every slot boundary so that it never steps across a jump. The comparison is
+reported in Chapter 3.
+
+
+% =====================================================================
+%  BIBLIOGRAPHY (inline, so no .bib file or BibTeX run is needed)
+% =====================================================================
+\begin{thebibliography}{99}
+
+\bibitem{tcn18}
+S.~Bai, J.~Z. Kolter, and V.~Koltun.
+\newblock An empirical evaluation of generic convolutional and recurrent networks
+  for sequence modeling.
+\newblock {\em arXiv preprint arXiv:1803.01271}, 2018.
+
+\bibitem{xgboost16}
+T.~Chen and C.~Guestrin.
+\newblock {XGBoost}: a scalable tree boosting system.
+\newblock In {\em Proceedings of the 22nd ACM SIGKDD International Conference on
+  Knowledge Discovery and Data Mining}, pages 785--794, 2016.
+
+\bibitem{crovella97}
+M.~E. Crovella and A.~Bestavros.
+\newblock Self-similarity in {W}orld {W}ide {W}eb traffic: evidence and possible
+  causes.
+\newblock {\em IEEE/ACM Transactions on Networking}, 5(6):835--846, 1997.
+
+\bibitem{efron93}
+B.~Efron and R.~J. Tibshirani.
+\newblock {\em An Introduction to the Bootstrap}.
+\newblock Chapman and Hall, New York, 1993.
+
+\bibitem{floyd93}
+S.~Floyd and V.~Jacobson.
+\newblock Random early detection gateways for congestion avoidance.
+\newblock {\em IEEE/ACM Transactions on Networking}, 1(4):397--413, 1993.
+
+\bibitem{gettys12}
+J.~Gettys and K.~Nichols.
+\newblock Bufferbloat: dark buffers in the {I}nternet.
+\newblock {\em Communications of the ACM}, 55(1):57--65, 2012.
+
+\bibitem{cubic08}
+S.~Ha, I.~Rhee, and L.~Xu.
+\newblock {CUBIC}: a new {TCP}-friendly high-speed {TCP} variant.
+\newblock {\em ACM SIGOPS Operating Systems Review}, 42(5):64--74, 2008.
+
+\bibitem{hairer96}
+E.~Hairer and G.~Wanner.
+\newblock {\em Solving Ordinary Differential Equations {II}: Stiff and
+  Differential-Algebraic Problems}.
+\newblock Springer, Berlin, second edition, 1996.
+
+\bibitem{lstm97}
+S.~Hochreiter and J.~Schmidhuber.
+\newblock Long short-term memory.
+\newblock {\em Neural Computation}, 9(8):1735--1780, 1997.
+
+\bibitem{hollot01}
+C.~V. Hollot, V.~Misra, D.~Towsley, and W.-B. Gong.
+\newblock A control theoretic analysis of {RED}.
+\newblock In {\em Proceedings of IEEE INFOCOM 2001}, pages 1510--1519, 2001.
+
+\bibitem{jacobson88}
+V.~Jacobson.
+\newblock Congestion avoidance and control.
+\newblock In {\em Proceedings of ACM SIGCOMM '88}, pages 314--329, 1988.
+
+\bibitem{kelly98}
+F.~P. Kelly, A.~K. Maulloo, and D.~K.~H. Tan.
+\newblock Rate control for communication networks: shadow prices, proportional
+  fairness and stability.
+\newblock {\em Journal of the Operational Research Society}, 49(3):237--252, 1998.
+
+\bibitem{leland94}
+W.~E. Leland, M.~S. Taqqu, W.~Willinger, and D.~V. Wilson.
+\newblock On the self-similar nature of {E}thernet traffic (extended version).
+\newblock {\em IEEE/ACM Transactions on Networking}, 2(1):1--15, 1994.
+
+\bibitem{low02}
+S.~H. Low, F.~Paganini, and J.~C. Doyle.
+\newblock Internet congestion control.
+\newblock {\em IEEE Control Systems Magazine}, 22(1):28--43, 2002.
+
+\bibitem{mathis97}
+M.~Mathis, J.~Semke, J.~Mahdavi, and T.~Ott.
+\newblock The macroscopic behavior of the {TCP} congestion avoidance algorithm.
+\newblock {\em ACM SIGCOMM Computer Communication Review}, 27(3):67--82, 1997.
+
+\bibitem{mgt00}
+V.~Misra, W.-B. Gong, and D.~Towsley.
+\newblock Fluid-based analysis of a network of {AQM} routers supporting {TCP}
+  flows with an application to {RED}.
+\newblock In {\em Proceedings of ACM SIGCOMM 2000}, pages 151--160, 2000.
+
+\bibitem{codel12}
+K.~Nichols and V.~Jacobson.
+\newblock Controlling queue delay.
+\newblock {\em Communications of the ACM}, 55(7):42--50, 2012.
+
+\bibitem{pie13}
+R.~Pan, P.~Natarajan, C.~Piglione, M.~S. Prabhu, V.~Subramanian, F.~Baker, and
+  B.~VerSteeg.
+\newblock {PIE}: a lightweight control scheme to address the bufferbloat problem.
+\newblock In {\em Proceedings of IEEE HPSR 2013}, pages 148--155, 2013.
+
+\bibitem{ns3}
+G.~F. Riley and T.~R. Henderson.
+\newblock The ns-3 network simulator.
+\newblock In K.~Wehrle, M.~G{\"u}nes, and J.~Gross, editors, {\em Modeling and
+  Tools for Network Simulation}, pages 15--34. Springer, 2010.
+
+\bibitem{saito15}
+T.~Saito and M.~Rehmsmeier.
+\newblock The precision-recall plot is more informative than the {ROC} plot when
+  evaluating binary classifiers on imbalanced datasets.
+\newblock {\em PLoS ONE}, 10(3):e0118432, 2015.
+
+\bibitem{willinger97}
+W.~Willinger, M.~S. Taqqu, R.~Sherman, and D.~V. Wilson.
+\newblock Self-similarity through high-variability: statistical analysis of
+  {E}thernet {LAN} traffic at the source level.
+\newblock {\em IEEE/ACM Transactions on Networking}, 5(1):71--86, 1997.
+
+\bibitem{remy13}
+K.~Winstein and H.~Balakrishnan.
+\newblock {TCP} ex machina: computer-generated congestion control.
+\newblock In {\em Proceedings of ACM SIGCOMM 2013}, pages 123--134, 2013.
+
+\bibitem{rfc9438}
+L.~Xu, S.~Ha, I.~Rhee, V.~Goel, and L.~Eggert.
+\newblock {CUBIC} for fast and long-distance networks.
+\newblock RFC 9438, Internet Engineering Task Force, 2023.
+
+\end{thebibliography}
+
+\end{document}

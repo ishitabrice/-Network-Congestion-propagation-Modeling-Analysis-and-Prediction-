@@ -1,0 +1,542 @@
+\chapter{Mathematical Model}\label{ch:model}
+
+This chapter builds the fluid model used in the rest of the report. We treat packets
+as a continuous flow and describe the network by a small system of differential
+equations: one for each TCP window, one for the queue and one for RED's average. The
+model follows Misra, Gong and Towsley~\cite{mgt00}, with three changes. It includes
+a term $B(t)$ for unresponsive burst traffic, it uses the decrease factor of TCP
+CUBIC instead of one half, and it takes RED's parameters from the simulator instead
+of fitting them.
+
+Section \ref{sec:red} studies RED: how its moving average behaves in continuous
+time and how often it actually drops packets. Section \ref{sec:tcp} gives the window
+equation and the growth rate that makes CUBIC behave like standard TCP. Section
+\ref{sec:fluid} puts the pieces together. Section \ref{sec:bhat} shows how the burst
+rate can be estimated from quantities a router can measure, and what goes wrong if
+the drain term is chosen carelessly. Section \ref{sec:pareto} studies the Pareto
+ON/OFF burst process and proves the property that limits how well bursts can be
+forecast. Section \ref{sec:numerics} describes the numerical scheme.
+
+Table \ref{tab:notation} collects the notation.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lll}
+\hline
+Symbol & Meaning & Value used \\
+\hline
+$C$ & bottleneck capacity & $10$ Mbps $= 1.25\times 10^{6}$ B/s \\
+$Q_{\max}$ & buffer size & $25{,}000$ B \\
+$q(t)$ & queue length & bytes \\
+$x(t)$ & RED average queue & bytes \\
+$w$ & RED averaging weight & $0.02$ \\
+$\mathrm{MinTh},\ \mathrm{MaxTh}$ & RED thresholds & $5{,}000$ B, $15{,}000$ B \\
+$p_{\max}$ & RED maximum drop probability & $0.02$ \\
+$N$ & number of TCP flows & $3$ \\
+$W_i(t)$ & congestion window of flow $i$ & packets \\
+$M$ & payload per packet & $1{,}000$ B \\
+$\gamma$ & wire bytes per payload byte & $1052/1000$ \\
+$a_i$ & propagation round-trip time of flow $i$ & $48,\ 64,\ 124$ ms \\
+$R_i(t)$ & round-trip time, $a_i + q(t)/C$ & seconds \\
+$\beta$ & CUBIC multiplicative decrease & $0.7$ \\
+$\alpha$ & additive increase per round trip & packets \\
+$\rho$ & loss-reaction factor (fitted) & --- \\
+$B(t)$ & rate of the UDP burst source & bytes/s \\
+$\Delta$ & length of a time slot & $20$ ms \\
+\hline
+\end{tabular}
+\caption{Notation and the values used in the simulations.}
+\label{tab:notation}
+\end{table}
+
+
+\section{The RED queue}\label{sec:red}
+
+\subsection{The averaging filter in continuous time}
+
+RED updates its average on every packet arrival:
+\begin{equation}\label{eq:ewma}
+x_{k+1} = (1-w)\,x_k + w\,q_k ,
+\end{equation}
+where $q_k$ is the queue length seen by the $k$-th arriving packet. A fluid model
+needs a version of this rule in continuous time.
+
+\begin{proposition}\label{prop:ewma}
+Suppose packets arrive at a constant rate $\lambda$ and the queue stays equal to a
+constant $q$ over an interval of length $\tau$. Then
+\[
+x(t+\tau) - q = e^{-K\tau}\,\bigl(x(t) - q\bigr), \qquad K = -\lambda \ln(1-w),
+\]
+so that, in the limit of small $\tau$, the average satisfies
+\begin{equation}\label{eq:xdot}
+\frac{dx}{dt} = K\,\bigl(q(t) - x(t)\bigr).
+\end{equation}
+\end{proposition}
+
+\begin{proof}
+Subtracting $q$ from both sides of (\ref{eq:ewma}) gives
+$x_{k+1} - q = (1-w)(x_k - q)$. After $m$ arrivals,
+$x_{k+m} - q = (1-w)^m (x_k - q)$. In an interval of length $\tau$ there are
+$m = \lambda\tau$ arrivals, and $(1-w)^{\lambda\tau} = e^{\lambda\tau\ln(1-w)} =
+e^{-K\tau}$. This is the solution of the linear equation (\ref{eq:xdot}) with $q$
+held constant, and letting $\tau \to 0$ gives (\ref{eq:xdot}) for a slowly varying
+$q(t)$.
+\end{proof}
+
+\begin{remark}
+When the link is busy, packets leave at rate $C/M$, and in a stable queue they
+arrive at about the same rate, so we take $\lambda = C/M = 1250$ packets per second.
+With $w = 0.02$ this gives $K \approx 25.3\ \mathrm{s}^{-1}$, a time constant of
+about 40 ms. The default weight in ns-3 is $w = 0.002$, which gives a time constant
+of about 0.4 s. With that value the average reacted so slowly in our first
+experiments that most losses were plain buffer overflows and RED hardly ever acted
+early. This is why we use $w = 0.02$.
+\end{remark}
+
+\subsection{The drop profile}
+
+RED computes a base drop probability from the average queue. We use the ``gentle''
+form, which is the default in ns-3.
+
+\begin{definition}\label{def:redp}
+The base drop probability of RED is
+\[
+p_b(x) =
+\begin{cases}
+0, & x < \mathrm{MinTh},\\[2pt]
+p_{\max}\,\dfrac{x - \mathrm{MinTh}}{\mathrm{MaxTh}-\mathrm{MinTh}}, & \mathrm{MinTh} \le x < \mathrm{MaxTh},\\[8pt]
+p_{\max} + (1-p_{\max})\,\dfrac{x-\mathrm{MaxTh}}{\mathrm{MaxTh}}, & \mathrm{MaxTh} \le x < 2\,\mathrm{MaxTh},\\[8pt]
+1, & x \ge 2\,\mathrm{MaxTh}.
+\end{cases}
+\]
+\end{definition}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[xscale=0.33, yscale=3.2]
+  \draw[->] (0,0) -- (32,0) node[right] {$x$ (KB)};
+  \draw[->] (0,0) -- (0,1.12) node[above] {$p_b(x)$};
+  \draw[thick] (0,0) -- (5,0) -- (15,0.12) -- (30,1) -- (31.5,1);
+  \draw[dashed] (15,0) -- (15,0.12);
+  \draw[dashed] (30,0) -- (30,1);
+  \node[below] at (5,0) {$5$};
+  \node[below] at (15,0) {$15$};
+  \node[below] at (30,0) {$30$};
+  \node[left] at (0,1) {$1$};
+  \draw (-0.2,1) -- (0.2,1);
+  \node[left] at (0,0.12) {$p_{\max}$};
+  \draw (-0.2,0.12) -- (0.2,0.12);
+\end{tikzpicture}
+\caption{RED's base drop probability as a function of the average queue (gentle
+mode, MinTh $=5$ KB, MaxTh $=15$ KB). The rise from $0$ to $p_{\max}$ is drawn
+exaggerated; in our setting $p_{\max} = 0.02$.}
+\label{fig:redp}
+\end{figure}
+
+\subsection{How often RED really drops}
+
+RED does not simply drop each packet independently with probability $p_b$. Floyd and
+Jacobson~\cite{floyd93} wanted drops to be spread out evenly, so RED counts the
+packets since the last drop and uses an adjusted probability. If the $n$-th packet
+after a drop arrives, it is dropped with probability
+\begin{equation}\label{eq:pa}
+p_a(n) = \frac{p_b}{1 - (n-1)\,p_b}.
+\end{equation}
+The following result shows that this rule makes the gap between drops uniformly
+distributed, and that the long-run drop fraction is nearly twice $p_b$.
+
+\begin{proposition}\label{prop:uniform}
+Let $p_b$ be constant with $1/p_b = L$ an integer, and let $G$ be the number of
+packets from one drop up to and including the next. Under rule (\ref{eq:pa}),
+\[
+\mathbb{P}(G > n) = 1 - n\,p_b, \qquad n = 0, 1, \dots, L,
+\]
+so $G$ is uniformly distributed on $\{1,2,\dots,L\}$. Consequently the long-run
+fraction of dropped packets is
+\begin{equation}\label{eq:peff}
+p_{\mathrm{eff}} = \frac{1}{\mathbb{E}[G]} = \frac{2\,p_b}{1+p_b}.
+\end{equation}
+\end{proposition}
+
+\begin{proof}
+Packet $n$ is not dropped, given that none of the packets $1,\dots,n-1$ was, with
+probability
+\[
+1 - \frac{p_b}{1-(n-1)p_b} = \frac{1 - n\,p_b}{1-(n-1)\,p_b}.
+\]
+Multiplying these factors for $n = 1,\dots,m$, the product telescopes:
+\[
+\mathbb{P}(G > m) = \prod_{n=1}^{m} \frac{1 - n\,p_b}{1-(n-1)\,p_b}
+= \frac{1 - m\,p_b}{1 - 0\cdot p_b} = 1 - m\,p_b .
+\]
+Hence $\mathbb{P}(G = m) = \mathbb{P}(G>m-1) - \mathbb{P}(G>m) = p_b$ for
+$m = 1,\dots,L$, and $\mathbb{P}(G > L) = 0$. So $G$ is uniform on $\{1,\dots,L\}$
+and $\mathbb{E}[G] = (L+1)/2 = (1+p_b)/(2p_b)$. The gaps between successive drops
+are independent and identically distributed, so by the renewal reward theorem the
+long-run fraction of dropped packets is $1/\mathbb{E}[G]$, which is
+(\ref{eq:peff}).
+\end{proof}
+
+\begin{remark}
+For small $p_b$ we have $p_{\mathrm{eff}} \approx 2p_b$: RED drops about twice as
+often as the base probability suggests. A fluid model that uses $p_b$ directly
+underestimates the losses seen by TCP by a factor of two. We therefore use
+$p_{\mathrm{eff}}(x) = 2p_b(x)/(1+p_b(x))$ in the model. This is a known property of
+the algorithm, not a fitted correction.
+\end{remark}
+
+
+\section{TCP windows}\label{sec:tcp}
+
+\subsection{The window equation}
+
+In the model of \cite{mgt00} the window $W_i$ of flow $i$ grows by one packet per
+round trip and is halved at every loss. Losses arrive at the sender one round trip
+after they happen. We use the more general form
+\begin{equation}\label{eq:wdot}
+\frac{dW_i}{dt} = \frac{\alpha}{R_i(t)} \;-\; \rho\,(1-\beta)\,W_i(t)\,\lambda_i(t),
+\end{equation}
+where $\alpha$ is the increase per round trip in packets, $\beta$ is the fraction of
+the window kept after a loss, and $\lambda_i(t)$ is the rate of loss
+\emph{events} seen by the flow. The factor $\rho$ is the one free parameter of the
+model; $\rho = 1$ means that every loss event cuts the window by exactly the amount
+CUBIC prescribes.
+
+A flow sends $W_i/R_i$ packets per second, and a fraction of them is lost. TCP,
+however, reduces its window at most once per round trip, however many packets of
+that window are lost. We therefore cap the loss-event rate at one per round trip:
+\begin{equation}\label{eq:lambda}
+\lambda_i(t) = \min\left\{ \frac{W_i(t)}{R_i(t)}\,\tilde p\bigl(t - R_i(t)\bigr),\
+\frac{1}{R_i(t)} \right\},
+\end{equation}
+where $\tilde p(t)$ is the total fraction of packets lost at the router at time $t$
+(Section \ref{sec:fluid}). Without the cap, a burst that causes many drops in a
+short time would cut the windows far more than real TCP does.
+
+\subsection{CUBIC in its TCP-friendly region}
+
+CUBIC keeps $\beta = 0.7$ of its window after a loss. On paths with short round-trip
+times, such as ours, the cubic growth curve is slower than standard TCP, and CUBIC
+switches to a mode in which it grows linearly so that it receives the same
+throughput as standard TCP. The growth step that achieves this is given by the
+following result.
+
+\begin{proposition}\label{prop:friendly}
+Consider an AIMD flow that adds $\alpha$ packets to its window per round trip, keeps a
+fraction $\beta$ of the window at each loss, has constant round-trip time $R$, and
+sees one loss every $1/p$ packets. In the periodic regime its average throughput is
+\[
+T(\alpha,\beta) = \frac{1}{R}\sqrt{\frac{\alpha\,(1+\beta)}{2\,p\,(1-\beta)}} .
+\]
+In particular $T(\alpha,\beta) = T(1,\tfrac12)$, the throughput of standard TCP, if
+and only if
+\begin{equation}\label{eq:alpha}
+\alpha = \frac{3\,(1-\beta)}{1+\beta}.
+\end{equation}
+\end{proposition}
+
+\begin{proof}
+In the periodic regime the window climbs from $\beta W$ to $W$ and is then cut back.
+Climbing takes $(1-\beta)W/\alpha$ round trips. The window grows linearly, so its
+mean over a cycle is $(1+\beta)W/2$, and the number of packets sent in one cycle is
+\[
+\frac{(1+\beta)W}{2}\cdot\frac{(1-\beta)W}{\alpha} = \frac{(1-\beta^2)\,W^2}{2\alpha}.
+\]
+There is one loss per cycle, so this number equals $1/p$, which gives
+$W = \sqrt{2\alpha/\bigl(p(1-\beta^2)\bigr)}$. The throughput is the mean window
+divided by $R$:
+\[
+T = \frac{(1+\beta)W}{2R} = \frac{1}{R}\sqrt{\frac{(1+\beta)^2}{4}\cdot
+\frac{2\alpha}{p\,(1-\beta)(1+\beta)}} = \frac{1}{R}\sqrt{\frac{\alpha(1+\beta)}{2p(1-\beta)}}.
+\]
+For $\alpha = 1$, $\beta = 1/2$ this is $\frac1R\sqrt{3/(2p)}$, the square-root law.
+Setting the two expressions equal gives $\alpha(1+\beta)/(1-\beta) = 3$, which is
+(\ref{eq:alpha}).
+\end{proof}
+
+\begin{remark}
+For CUBIC, $\beta = 0.7$ gives $\alpha = 0.9/1.7 \approx 0.53$ packets per round
+trip. We use this value in (\ref{eq:wdot}) and check it against the window traces of
+the simulator in Chapter 3.
+\end{remark}
+
+
+\section{The extended fluid model}\label{sec:fluid}
+
+We now collect the equations. Each TCP flow sends $\gamma M W_i/R_i$ bytes per second
+on the wire, where the factor $\gamma = 1.052$ accounts for the 52 bytes of IP and
+TCP headers on each 1000-byte segment; the router's queue counts these bytes too.
+The UDP source adds $B(t)$. The loss fraction at the router combines RED's early drops
+with overflow of a full buffer:
+\[
+\tilde p(t) = 1 - \bigl(1 - p_{\mathrm{eff}}(x(t))\bigr)\bigl(1 - p_{\mathrm{ov}}(t)\bigr),
+\]
+where $p_{\mathrm{ov}}(t)$ is the fraction of arrivals that cannot fit when
+$q = Q_{\max}$, and is zero otherwise.
+
+\begin{definition}\label{def:model}
+The \emph{extended fluid model} is the system
+\begin{eqnarray}
+\frac{dW_i}{dt} &=& \frac{\alpha}{R_i(t)} - \rho\,(1-\beta)\,W_i(t)\,\lambda_i(t),
+\qquad i = 1,\dots,N, \label{eq:m1}\\
+\frac{dq}{dt} &=& \Bigl(\sum_{i=1}^{N} \frac{\gamma M\, W_i(t)}{R_i(t)} + B(t)\Bigr)
+\bigl(1-\tilde p(t)\bigr) - C, \label{eq:m2}\\
+\frac{dx}{dt} &=& K\,\bigl(q(t) - x(t)\bigr), \label{eq:m3}
+\end{eqnarray}
+with $R_i(t) = a_i + q(t)/C$, $\lambda_i$ given by (\ref{eq:lambda}), and the queue
+kept in $[0, Q_{\max}]$: the right side of (\ref{eq:m2}) is set to zero when $q = 0$
+and it is negative, or when $q = Q_{\max}$ and it is positive. The windows are kept
+at or above one packet.
+\end{definition}
+
+The physical constants $C$, $Q_{\max}$, the RED parameters, $M$, $\gamma$, $\beta$,
+$\alpha$ and $K$ are all fixed by the simulator or by the analysis above. The
+propagation times $a_i$ are taken as the smallest round-trip times measured for each
+flow. Only $\rho$ is fitted to data.
+
+\begin{remark}
+The original model of \cite{mgt00} is the special case $\alpha = 1$, $\beta = 1/2$,
+$\rho = 1$, $B \equiv 0$, without the cap in (\ref{eq:lambda}) and with $p_b$ in place
+of $p_{\mathrm{eff}}$. In early experiments we fitted that model with three free
+parameters ($p_{\max}$, the loss reaction and an extra delay). It matched the
+training data reasonably well, but only with values that make no physical sense,
+because errors in one parameter were compensated by the others. Fixing everything
+that is known and fitting a single number avoids this.
+\end{remark}
+
+\begin{remark}
+Equation (\ref{eq:m2}) without the burst term cannot explain a queue that rises while
+the TCP windows are steady. In our data such rises happen almost only during UDP
+bursts, so the term $B(t)$ is not a small correction; it drives most of the large
+excursions of the queue.
+\end{remark}
+
+
+\section{Estimating the burst rate}\label{sec:bhat}
+
+A router does not know $B(t)$ directly unless it classifies flows. The fluid model
+suggests an estimate: whatever part of the queue's growth TCP cannot explain must
+come from the burst. We work in slots of length $\Delta$. In slot $n$ let $\Delta q_n$
+be the change in queue length, $\hat S_n$ the TCP sending rate computed from the
+windows and round-trip times, and $D_n$ the number of bytes the router actually sent
+on the link, divided by $\Delta$.
+
+\begin{definition}\label{def:bhat}
+The \emph{burst estimate} in slot $n$ is
+\[
+\hat B_n = \frac{\Delta q_n}{\Delta} - \bigl(\hat S_n - D_n\bigr).
+\]
+\end{definition}
+
+Bytes are conserved: what enters the queue either stays or leaves. If $A_n$ is the
+admitted arrival rate in the slot, $\Delta q_n/\Delta = A_n - D_n$, and $A_n = S_n +
+B_n$, where $S_n$ and $B_n$ are the true TCP and UDP rates. So $\hat B_n = B_n + (S_n -
+\hat S_n)$, and the estimate is exact when the TCP rate is estimated without error.
+
+A tempting simplification is to replace the measured departures $D_n$ by the
+capacity $C$, as in (\ref{eq:balance}), and to correct only slots in which the queue
+is empty from start to end. The next result shows that this leaves a bias.
+
+\begin{lemma}\label{lem:bias}
+Suppose that in slot $n$ the queue is empty, and the link idle, for a fraction
+$\theta_n \in [0,1]$ of the slot. Let $\hat B^{C}_n = \Delta q_n/\Delta - (\hat S_n -
+C)$. If $\hat S_n = S_n$, then
+\[
+\hat B^{C}_n = B_n + \theta_n\, C .
+\]
+\end{lemma}
+
+\begin{proof}
+The link sends at rate $C$ while it is busy and at rate $0$ while it is idle, so
+$D_n = (1-\theta_n)C$. By conservation, $\Delta q_n/\Delta = S_n + B_n - (1-\theta_n)C$.
+Substituting,
+$\hat B^{C}_n = S_n + B_n - (1-\theta_n)C - S_n + C = B_n + \theta_n C$.
+\end{proof}
+
+\begin{remark}
+Slots in which the queue is empty throughout ($\theta_n = 1$, $\Delta q_n = 0$) are easy
+to detect and correct. Slots in which the queue empties part of the way through
+($0 < \theta_n < 1$) are not, and they are common when TCP alone does not fill the
+link. In our data the simple estimate $\hat B^{C}$ was biased upward by about $11\%$ of
+$C$ in slots without any burst, and by about $32\%$ of $C$ in slots where the queue
+emptied part of the way through. Using the measured departures, as in Definition
+\ref{def:bhat}, reduced the bias to $2\%$ of $C$. Since a router always knows how many
+bytes it has sent, $D_n$ is available in practice.
+\end{remark}
+
+
+\section{Heavy-tailed bursts}\label{sec:pareto}
+
+The UDP source alternates between ON periods, during which it sends at a fixed rate,
+and OFF periods, during which it is silent. The lengths of the periods are independent
+and Pareto distributed, the ON and OFF periods each with their own parameters.
+
+\begin{definition}\label{def:pareto}
+A random variable $T$ has the \emph{Pareto distribution} with scale $x_m > 0$ and
+shape $k > 0$ if
+\[
+\mathbb{P}(T > t) = \left(\frac{x_m}{t}\right)^{k}, \qquad t \ge x_m .
+\]
+\end{definition}
+
+For $k > 1$ the mean is $\mathbb{E}[T] = k\,x_m/(k-1)$, and for $k \le 2$ the variance
+is infinite. We use shapes $k = 1.3$ and $k = 1.6$, so the mean is finite but the
+variance is not. In the simulator the scale is set from the desired mean as
+$x_m = \mathbb{E}[T]\,(k-1)/k$; for example, a mean ON time of 0.6 s with $k = 1.3$
+gives $x_m \approx 0.14$ s.
+
+\subsection{Estimating the parameters}
+
+\begin{proposition}\label{prop:mle}
+Let $t_1,\dots,t_n$ be independent observations of a Pareto$(x_m,k)$ variable. The
+maximum likelihood estimators are
+\[
+\hat x_m = \min_j t_j, \qquad \hat k = \frac{n}{\sum_{j=1}^{n} \ln (t_j/\hat x_m)} .
+\]
+\end{proposition}
+
+\begin{proof}
+The density is $f(t) = k\,x_m^{k}\,t^{-k-1}$ for $t \ge x_m$. The log-likelihood is
+\[
+\ell(x_m,k) = n\ln k + n k \ln x_m - (k+1)\sum_{j} \ln t_j,
+\qquad x_m \le \min_j t_j ,
+\]
+and $-\infty$ otherwise. For fixed $k > 0$ it increases in $x_m$, so it is maximised
+at the largest allowed value, $\hat x_m = \min_j t_j$. Then
+$\partial \ell/\partial k = n/k + n\ln\hat x_m - \sum_j \ln t_j = 0$ gives $\hat k$.
+The second derivative $-n/k^2$ is negative, so this is a maximum.
+\end{proof}
+
+\begin{remark}
+The estimator $\hat x_m = \min_j t_j$ is meaningful only for data from a single
+Pareto law. If periods from settings with different scales are pooled, the minimum
+comes from the setting with the smallest scale and $\hat k$ is pulled towards one.
+In our data, pooling all training runs gave $\hat k \approx 1.01$, while fits within
+each setting recovered shapes close to the true 1.3 and 1.6. In the forecasts we
+therefore take the shape from the per-setting fits and learn the scale separately
+for each run from that run's own past periods.
+\end{remark}
+
+\subsection{Why the end of a burst is hard to predict}
+
+To forecast the burst over the next $h$ seconds, a router needs the probability that
+the current period continues, given how long it has already lasted. For the Pareto
+law this probability behaves very differently from the memoryless exponential law.
+
+\begin{proposition}\label{prop:residual}
+Let $T$ be Pareto$(x_m,k)$ with $k > 1$, and let $a \ge x_m$. Then for $s \ge 0$
+\begin{equation}\label{eq:condsurv}
+\mathbb{P}(T > a + s \mid T > a) = \left(\frac{a}{a+s}\right)^{k},
+\end{equation}
+and the mean residual life is
+\begin{equation}\label{eq:mrl}
+\mathbb{E}[\,T - a \mid T > a\,] = \frac{a}{k-1}.
+\end{equation}
+In particular the mean residual life grows linearly with the age $a$, and the hazard
+rate $h(t) = k/t$ decreases with $t$.
+\end{proposition}
+
+\begin{proof}
+For $a \ge x_m$,
+\[
+\mathbb{P}(T > a+s \mid T > a) = \frac{(x_m/(a+s))^{k}}{(x_m/a)^{k}}
+= \left(\frac{a}{a+s}\right)^{k}.
+\]
+Integrating this over $s$,
+\[
+\mathbb{E}[T-a \mid T>a] = \int_0^\infty \left(\frac{a}{a+s}\right)^{k} ds
+= a^{k}\left[\frac{(a+s)^{1-k}}{1-k}\right]_0^\infty = \frac{a^{k}\,a^{1-k}}{k-1}
+= \frac{a}{k-1},
+\]
+where the term at infinity vanishes because $k>1$. The hazard rate is
+$h(t) = f(t)/\mathbb{P}(T>t) = k x_m^k t^{-k-1}/(x_m/t)^k = k/t$.
+\end{proof}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[xscale=24, yscale=4]
+  \draw[->] (0,0) -- (0.21,0) node[right] {$s$ (s)};
+  \draw[->] (0,0) -- (0,1.1) node[above] {$\mathbb{P}(T > a+s \mid T>a)$};
+  \foreach \tk in {0.05,0.1,0.15,0.2} {
+    \draw (\tk,0) -- (\tk,-0.02) node[below] {\tk};
+  }
+  \foreach \vv in {0.5,1} {
+    \draw (0,\vv) -- (-0.003,\vv) node[left] {\vv};
+  }
+  \draw[thick, domain=0:0.2, samples=60] plot (\x, {pow(0.1/(0.1+\x),1.3)});
+  \draw[thick, dashed, domain=0:0.2, samples=60] plot (\x, {pow(0.5/(0.5+\x),1.3)});
+  \draw[thick, dotted, domain=0:0.2, samples=60] plot (\x, {pow(2.0/(2.0+\x),1.3)});
+  \node[right] at (0.2, {pow(0.1/0.3,1.3)}) {$a=0.1$ s};
+  \node[right] at (0.2, {pow(0.5/0.7,1.3)}) {$a=0.5$ s};
+  \node[right] at (0.2, {pow(2.0/2.2,1.3)}) {$a=2$ s};
+\end{tikzpicture}
+\caption{Probability that a Pareto ON period ($k = 1.3$) lasts at least $s$ more
+seconds, given that it has already lasted $a$ seconds. The older the burst, the more
+likely it is to continue through a short horizon.}
+\label{fig:condsurv}
+\end{figure}
+
+\begin{remark}\label{rem:unpredictable}
+Proposition \ref{prop:residual} explains a result that appears in Chapter 4. Over a
+horizon of $h = 0.1$ s the probability that a burst of age $a$ ends is
+$1 - (a/(a+h))^{k}$. For $k = 1.5$ this is about $0.24$ when $a = 0.5$ s and about
+$0.07$ when $a = 2$ s. So, whatever the age, the most likely outcome is that the
+burst continues, and the forecast ``the burst goes on'' is hard to beat. A burst that
+is about to end looks, from the router, exactly like one that will continue. For an
+exponential law the conditional probability would not depend on $a$ at all, and the
+age of the burst would carry no information. The Pareto law sits in between: the age
+helps a little, but never enough to call the end of a burst with confidence.
+\end{remark}
+
+\begin{corollary}\label{cor:forecast}
+Let a burst of rate $r$ be ON with age $a \ge x_m$, and assume no new burst starts
+within the horizon. Then the expected burst rate $s$ seconds ahead is
+\[
+\mathbb{E}[B(t+s)] = r\left(\frac{a}{a+s}\right)^{k},
+\]
+and the expected mean rate over a horizon of length $h$ is
+$\frac{r}{h}\int_0^h \bigl(\frac{a}{a+s}\bigr)^k ds$. If the source is OFF with age
+$a$, the probability that it has switched ON by time $t+s$ is
+$1 - \bigl(\max(a,x_m^{\mathrm{off}})/\max(a+s,x_m^{\mathrm{off}})\bigr)^{k_{\mathrm{off}}}$.
+\end{corollary}
+
+\begin{proof}
+$B(t+s) = r$ if the period is still ON at time $t+s$ and $0$ otherwise, so its mean
+is $r$ times (\ref{eq:condsurv}). The mean over the horizon follows by integrating.
+For the OFF case, the formula is one minus the conditional survival of the OFF
+period, where the maximum with $x_m^{\mathrm{off}}$ covers ages below the scale, at
+which the period cannot yet have ended.
+\end{proof}
+
+These expressions are the ``Pareto'' burst forecast used in Chapter 4. They are
+compared with two simpler forecasts: holding the current burst rate constant, and
+ignoring the burst altogether.
+
+
+\section{Numerical solution}\label{sec:numerics}
+
+The system (\ref{eq:m1})--(\ref{eq:m3}) has $N + 2 = 5$ state variables. We solve it
+with the classical fourth-order Runge--Kutta method. Writing $y = (W_1,\dots,W_N,q,x)$
+and $\dot y = F(t,y)$, one step of size $h$ is
+\begin{eqnarray*}
+k_1 &=& F(t, y), \qquad k_2 = F\bigl(t + \tfrac h2,\ y + \tfrac h2 k_1\bigr),\\
+k_3 &=& F\bigl(t + \tfrac h2,\ y + \tfrac h2 k_2\bigr), \qquad
+k_4 = F(t + h,\ y + h k_3),\\
+y(t+h) &=& y(t) + \tfrac h6\,(k_1 + 2k_2 + 2k_3 + k_4),
+\end{eqnarray*}
+followed by projecting $q$ back into $[0,Q_{\max}]$ and $W_i$ to at least one packet.
+We use $h = 0.5$ ms, which is small compared with the shortest time scales in the
+model: the RED time constant of about 40 ms and the shortest round-trip time of
+48 ms.
+
+The delayed loss signal $\tilde p(t - R_i)$ in (\ref{eq:lambda}) makes the system a
+delay differential equation. We keep the values of $\tilde p$ from the last 0.4 s in
+a circular buffer with one entry per step and read the entry that lies $R_i(t)$ in
+the past. The delayed value is held fixed within each Runge--Kutta step.
+
+The input $B(t)$ is piecewise constant over the 20 ms slots, so the right-hand side
+jumps at every slot boundary. Explicit methods with a fixed small step are not
+troubled by this. To check the accuracy of the scheme independently, we also solve
+the system with the implicit Radau IIA method~\cite{hairer96}, restarting the solver
+at every slot boundary so that it never steps across a jump. The comparison is
+reported in Chapter 3.

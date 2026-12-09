@@ -1,0 +1,28 @@
+{
+ "rho": 0.5281713613089429,
+ "window_cut": 0.1584514083926829,
+ "alpha": 0.5294117647058825,
+ "beta": 0.7,
+ "maxp": 0.02,
+ "K_ewma": 25.253384146899336,
+ "fit_runs": [
+  "cfg00_s1",
+  "cfg02_s1",
+  "cfg04_s1",
+  "cfg06_s1",
+  "cfg08_s2",
+  "cfg10_s1",
+  "cfg12_s1",
+  "cfg14_s1",
+  "cfg16_s3",
+  "cfg18_s1",
+  "cfg20_s1",
+  "cfg22_s1"
+ ],
+ "segment_s": 2.0,
+ "dt_step": 0.0005,
+ "radau_mean_abs_diff_bytes": 1.6545390725824476,
+ "radau_max_seg_diff_bytes": 4.521801393902983,
+ "window_kept_after_cut_median": 0.8333333333333334,
+ "growth_pkts_per_rtt_mean": 0.5164782174123989
+}

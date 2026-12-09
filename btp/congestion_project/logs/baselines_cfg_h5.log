@@ -1,0 +1,31 @@
+split=cfg horizon=5 (100 ms); runs per split: {'test': 20, 'train': 80, 'val': 20}
+  classical done (Holt alpha=0.6, beta=0.1) [2s]
+  fluid forecasts done (rho=0.528) [16s]
+  xgboost: 32 features, trained in 6s
+  xgb_burst: 38 features, trained in 8s
+  xgb_fluid: 35 features, trained in 8s
+  xgb_router_only: 28 features, trained in 6s
+           method           family  AP_hard  AP_all  AUC_hard  onset_recall  false_alarms_per_min  precision  train_time_s
+     fluid_oracle           oracle    0.908   0.983     0.979         0.976                 6.711      0.913           NaN
+        xgb_burst     ML + physics    0.751   0.950     0.889         0.927                 7.159      0.961         7.923
+  xgb_router_only     ML + physics    0.744   0.950     0.891         0.912                 7.718      0.964         5.927
+        xgb_fluid     ML + physics    0.742   0.946     0.870         0.913                 3.020      0.974         8.032
+          xgboost machine learning    0.721   0.943     0.863         0.834                 9.060      0.958         6.017
+     fluid_pareto      fluid model    0.631   0.924     0.823         0.939                12.864      0.873           NaN
+       fluid_hold      fluid model    0.628   0.921     0.820         0.935                 9.508      0.896           NaN
+       fluid_none      fluid model    0.519   0.907     0.800         0.793                21.700      0.845           NaN
+             holt        classical    0.498   0.910     0.810         0.796                26.957      0.865           NaN
+              ar6        classical    0.492   0.910     0.800         0.786                36.018      0.886           NaN
+      persistence      simple rule    0.445   0.889     0.796         0.775                28.076      0.837           NaN
+    linear_extrap        classical    0.276   0.694     0.737         0.983               309.955      0.627           NaN
+rule_70pct_rising      simple rule    0.231   0.528     0.589         0.691                26.286      0.916           NaN
+              A          B  delta     lo     hi  significant
+      xgb_burst    xgboost  0.030  0.023  0.039         True
+      xgb_fluid    xgboost  0.022  0.017  0.027         True
+xgb_router_only  xgb_burst -0.007 -0.013 -0.001         True
+        xgboost        ar6  0.229  0.200  0.252         True
+     fluid_hold fluid_none  0.109  0.084  0.133         True
+   fluid_pareto fluid_hold  0.003 -0.000  0.007        False
+   fluid_oracle fluid_none  0.390  0.330  0.456         True
+   fluid_oracle fluid_hold  0.280  0.230  0.336         True
+wrote results/baselines_cfg_h5 [122s]
